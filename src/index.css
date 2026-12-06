@@ -1,0 +1,49 @@
+@import '@fontsource/syne/700.css';
+@import '@fontsource/syne/800.css';
+@import '@fontsource/space-grotesk/500.css';
+@import '@fontsource/space-grotesk/700.css';
+@import '@fontsource/jetbrains-mono/500.css';
+@import '@fontsource/jetbrains-mono/700.css';
+@import '@fontsource/instrument-serif/400.css';
+@import '@fontsource/instrument-serif/400-italic.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-display: 'Syne', 'Space Grotesk', sans-serif;
+  --font-sans: 'Space Grotesk', sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+  --font-serif: 'Instrument Serif', serif;
+
+  --color-pitch: #0a0a0a;
+  --color-limeclock: #c8f92e;
+  --color-flagred: #ff3b30;
+  --color-blitzamber: #ffb020;
+  --color-ivory: #f4f1ea;
+  --color-cobalt: #3b49df;
+  --color-lavender: #c4b5fd;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  background-color: var(--color-pitch);
+  color: var(--color-ivory);
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+.brutal-box {
+  border: 2px solid var(--color-ivory);
+  box-shadow: 4px 4px 0 var(--color-ivory);
+}
+
+.brutal-box-lime {
+  border: 2px solid var(--color-pitch);
+  box-shadow: 4px 4px 0 var(--color-limeclock);
+}

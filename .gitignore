@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Build & TS incremental artifacts
+dist/
+*.tsbuildinfo
+
+# Logs & OS files
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Environment & Editor
+.env
+.env.local
+.vscode/
+.idea/
+coverage/
