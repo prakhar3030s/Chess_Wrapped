@@ -167,6 +167,8 @@ export interface OpeningStat {
   losses: number;
   pct: number;
   winRate: number;
+  /** Representative opening SAN ply sequence (up to 12 plies) from player's games */
+  sanMoves?: string[];
 }
 
 export interface ColorSplitStat {
@@ -280,6 +282,12 @@ export interface FastestCollapseRecord {
   platform: Platform;
   timeClass: TimeClass;
   url: string;
+  /** Player's color in the collapsed game */
+  myColor?: PlayerColor;
+  /** Full cleaned SAN ply sequence of the collapsed game */
+  sanMoves?: string[];
+  /** Termination reason (e.g. 'checkmated', 'resigned', 'mate') */
+  termination?: string;
 }
 
 export interface ChessWrappedStats {
@@ -349,6 +357,8 @@ export interface ChessWrappedStats {
   favoriteVictim: OpponentRecord | null;
   viralCounters: ViralCounters;
   archetype: ArchetypeResult;
+  /** Convenience copy of openings[0]?.sanMoves for Slide 4 signature mini-board */
+  topSignatureOpeningMoves?: string[];
 }
 
 export interface CachedUserSummary {

@@ -96,6 +96,7 @@ interface OpeningAccumulator {
   wins: number;
   draws: number;
   losses: number;
+  sampleSanMoves?: string[];
 }
 
 function finalizeOpenings(map: Map<string, OpeningAccumulator>, totalGames: number): OpeningStat[] {
@@ -109,6 +110,9 @@ function finalizeOpenings(map: Map<string, OpeningAccumulator>, totalGames: numb
       losses: acc.losses,
       pct: totalGames > 0 ? Number(((acc.games / totalGames) * 100).toFixed(1)) : 0,
       winRate: acc.games > 0 ? Number(((acc.wins / acc.games) * 100).toFixed(1)) : 0,
+      ...(acc.sampleSanMoves && acc.sampleSanMoves.length > 0
+        ? { sanMoves: acc.sampleSanMoves }
+        : {}),
     });
   }
   list.sort((a, b) => {
@@ -613,6 +617,12 @@ export function computeWrappedStats(input: ComputeWrappedStatsInput): ChessWrapp
       if (g.outcome === 'win') acc.wins++;
       else if (g.outcome === 'draw') acc.draws++;
       else acc.losses++;
+      if (
+        g.sanMoves.length > 0 &&
+        (!acc.sampleSanMoves || (acc.sampleSanMoves.length < 6 && g.sanMoves.length >= 6))
+      ) {
+        acc.sampleSanMoves = g.sanMoves.slice(0, 12);
+      }
     };
 
     updateOpeningAcc(openingMap);
@@ -660,6 +670,9 @@ export function computeWrappedStats(input: ComputeWrappedStatsInput): ChessWrapp
           platform: g.platform,
           timeClass: tc,
           url: g.url,
+          myColor: g.myColor,
+          sanMoves: g.sanMoves.length > 0 ? g.sanMoves.slice(0, 400) : undefined,
+          termination: g.termination,
         };
       }
     }
@@ -1026,5 +1039,6 @@ export function computeWrappedStats(input: ComputeWrappedStatsInput): ChessWrapp
     favoriteVictim,
     viralCounters,
     archetype,
+    topSignatureOpeningMoves: openings[0]?.sanMoves,
   };
 }

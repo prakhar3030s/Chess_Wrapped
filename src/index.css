@@ -41,9 +41,107 @@ body {
 .brutal-box {
   border: 2px solid var(--color-ivory);
   box-shadow: 4px 4px 0 var(--color-ivory);
+  transition:
+    transform 0.12s ease,
+    box-shadow 0.12s ease;
 }
 
 .brutal-box-lime {
   border: 2px solid var(--color-pitch);
   box-shadow: 4px 4px 0 var(--color-limeclock);
+  transition:
+    transform 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.brutal-btn {
+  border: 2px solid #0a0a0a;
+  box-shadow: 4px 4px 0 #f4f1ea;
+  transition:
+    transform 0.1s ease,
+    box-shadow 0.1s ease;
+}
+
+.brutal-btn:hover {
+  transform: translate(-2px, -2px);
+  box-shadow: 6px 6px 0 #f4f1ea;
+}
+
+.brutal-btn:active {
+  transform: translate(2px, 2px);
+  box-shadow: 2px 2px 0 #f4f1ea;
+}
+
+.brutal-card-dark {
+  background: #121212;
+  border: 2px solid #2a2a2a;
+  box-shadow: 4px 4px 0 #2a2a2a;
+  transition:
+    transform 0.14s ease,
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.brutal-card-dark:hover {
+  border-color: #c8f92e;
+  box-shadow: 5px 5px 0 #c8f92e;
+  transform: translate(-2px, -2px);
+}
+
+.bg-chess-grid {
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.025) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255, 255, 255, 0.025) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(255, 255, 255, 0.025) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(255, 255, 255, 0.025) 75%);
+  background-size: 48px 48px;
+  background-position:
+    0 0,
+    0 24px,
+    24px -24px,
+    -24px 0px;
+}
+
+@keyframes blinkCursor {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.animate-blink {
+  animation: blinkCursor 0.9s infinite;
+}
+
+@keyframes slideInUp {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-slide-in {
+  animation: slideInUp 0.32s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes pulseBorder {
+  0%,
+  100% {
+    border-color: #ff3b30;
+  }
+  50% {
+    border-color: #ffb020;
+  }
+}
+
+.animate-alert-border {
+  animation: pulseBorder 1.5s infinite;
 }
