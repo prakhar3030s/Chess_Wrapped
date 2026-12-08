@@ -446,12 +446,19 @@ describe('Phase 2 Black-Box Acceptance Suite', () => {
 
     fireEvent.click(screen.getByTestId('unveil-bento-btn'));
 
-    // Phase 2 BentoPreview: 4 themes + Replay Story + Skip to Card + Back Home
+    // Phase 3 Bento Studio: 4 themes + Studio controls + Replay Story + Skip to Card + Back Home
     const bento = screen.getByTestId('bento-preview');
     expect(bento).toHaveAttribute('data-theme', 'neon');
-    expect(screen.getByTestId('phase3-banner')).toHaveTextContent(
-      'Full Bento Studio & 1:1 / 9:16 PNG Exporter — Coming in Phase 3',
+    expect(screen.getByTestId('bento-summary-card')).toBeInTheDocument();
+    expect(screen.getByTestId('bento-ratio-btn-1-1')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('bento-copy-mode-roast')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('bento-spotlight-btn-flags_upset')).toHaveAttribute(
+      'aria-pressed',
+      'true',
     );
+    expect(screen.getByTestId('download-png-1-1-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('download-png-9-16-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('copy-share-link-btn')).toBeInTheDocument();
 
     for (const id of ['editorial', 'felt', 'midnight', 'neon'] as const) {
       fireEvent.click(screen.getByTestId(`bento-theme-btn-${id}`));

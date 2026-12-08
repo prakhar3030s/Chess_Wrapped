@@ -18,7 +18,7 @@ type AppView = 'landing' | 'story' | 'bento';
 interface ToastState {
   id: number;
   message: string;
-  tone: 'lime' | 'red' | 'info';
+  tone: 'lime' | 'red' | 'amber' | 'info';
 }
 
 function normalizeHandle(raw: string): string {
@@ -357,6 +357,7 @@ export function App() {
   const toastToneClasses: Record<ToastState['tone'], string> = {
     lime: 'bg-limeclock text-pitch border-pitch',
     red: 'bg-flagred text-ivory border-ivory',
+    amber: 'bg-blitzamber text-pitch border-pitch',
     info: 'bg-neutral-900 text-ivory border-ivory',
   };
 
@@ -425,6 +426,8 @@ export function App() {
             onSelectTheme={setThemeId}
             onReplayStory={handleReplayStory}
             onBackHome={handleGoHome}
+            onShowToast={showToast}
+            onCompareRivalry={() => showToast('2-Player Rivalry Mode — Coming in Phase 4', 'amber')}
           />
         )}
       </main>

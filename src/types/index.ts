@@ -455,3 +455,44 @@ export type WorkerRequestMessage =
       type: 'CANCEL';
       requestId: string;
     };
+
+export type PreviewRatio = '1:1' | '9:16';
+
+export type CopyMode = 'roast' | 'clean';
+
+export type SpotlightMetricId = 'flags_upset' | 'nemesis' | 'color_split' | 'en_passant_clock';
+
+export interface SpotlightTileData {
+  id: SpotlightMetricId;
+  label: string;
+  value: string;
+  sublabel: string;
+}
+
+export interface BentoCopyConfig {
+  mode: CopyMode;
+  winTileLabel: string;
+  winTileFooter: string;
+  bannerLabel: string;
+  archetypeTitle: string;
+  storyVerdict: string;
+}
+
+export interface ExportPngOptions {
+  stats: ChessWrappedStats;
+  themeId: ThemeId;
+  ratio: PreviewRatio;
+  copyMode: CopyMode;
+  spotlight: SpotlightMetricId;
+  shareUrl: string;
+  fontTimeoutMs?: number;
+}
+
+export interface ExportPngResult {
+  blob: Blob;
+  filename: string;
+  width: 1080;
+  height: 1080 | 1920;
+  fontsReady: boolean;
+  fontsTimedOut: boolean;
+}

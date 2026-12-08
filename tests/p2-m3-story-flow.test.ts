@@ -479,9 +479,14 @@ describe('M3: BentoPreview Handoff Component', () => {
     render(createElement(ControlledBento));
 
     expect(screen.getByTestId('bento-preview')).toHaveAttribute('data-theme', 'neon');
-    expect(screen.getByTestId('phase3-banner')).toHaveTextContent(
-      'Full Bento Studio & 1:1 / 9:16 PNG Exporter — Coming in Phase 3',
+    expect(screen.getByTestId('bento-ratio-btn-1-1')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('bento-copy-mode-roast')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('bento-spotlight-btn-flags_upset')).toHaveAttribute(
+      'aria-pressed',
+      'true',
     );
+    expect(screen.getByTestId('download-png-1-1-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('download-png-9-16-btn')).toBeInTheDocument();
     expect(screen.getByTestId('bento-summary-card')).toHaveStyle({
       backgroundColor: THEMES.neon.bg,
     });

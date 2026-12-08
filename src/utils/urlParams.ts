@@ -87,3 +87,43 @@ export function syncUrlSearchParams(params: {
     // Ignore history API restrictions in sandboxed/non-browser environments
   }
 }
+
+export function buildShareableWrappedUrl(params: {
+  cc?: string;
+  li?: string;
+  y: number;
+  theme: ThemeId;
+  fallbackCc?: string;
+  fallbackLi?: string;
+  origin?: string;
+  pathname?: string;
+}): string {
+  const cc = normalizeHandle(params.cc) || normalizeHandle(params.fallbackCc);
+  const li = normalizeHandle(params.li) || normalizeHandle(params.fallbackLi);
+  const qs = buildWrappedSearchParams({
+    cc,
+    li,
+    y: params.y,
+    theme: params.theme,
+  });
+
+  const rawOrigin =
+    params.origin !== undefined
+      ? params.origin
+      : typeof window !== 'undefined'
+        ? window.location?.origin
+        : '';
+  const cleanOrigin = rawOrigin && rawOrigin !== 'null' ? rawOrigin.trim().replace(/\/+$/, '') : '';
+  const origin = cleanOrigin || 'https://chesswrapped.com';
+
+  const rawPathname =
+    params.pathname !== undefined
+      ? params.pathname
+      : typeof window !== 'undefined'
+        ? window.location?.pathname
+        : '/';
+  const collapsedPath = (rawPathname || '/').trim().replace(/\/{2,}/g, '/');
+  const pathname = collapsedPath.startsWith('/') ? collapsedPath : `/${collapsedPath}`;
+
+  return `${origin}${pathname}${qs}`;
+}
