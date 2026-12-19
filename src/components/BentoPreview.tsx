@@ -250,316 +250,335 @@ export function BentoPreview({
     <section
       data-testid="bento-preview"
       data-theme={theme.id}
-      className="max-w-5xl mx-auto space-y-6 animate-slide-in"
+      className="max-w-6xl mx-auto animate-slide-in"
     >
-      {/* Studio Controls Panel */}
-      <div className="bg-neutral-950 border-2 border-neutral-800 p-4 rounded-sm space-y-4">
-        {/* Row 1: 4-Theme Switcher + Aspect Ratio Toggle */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Bento theme">
-            <span className="font-mono text-[11px] text-neutral-400 uppercase tracking-wider mr-1">
-              THEME:
-            </span>
-            {THEME_ORDER.map((id) => {
-              const preset = THEMES[id];
-              const isSelected = id === themeId;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  data-testid={`bento-theme-btn-${id}`}
-                  aria-pressed={isSelected}
-                  onClick={() => handleThemeSelect(id)}
-                  style={
-                    isSelected
-                      ? {
-                          backgroundColor: preset.limeBg,
-                          color: preset.limeText,
-                          borderColor: preset.outerBorder,
-                        }
-                      : {
-                          backgroundColor: preset.bg,
-                          color: preset.text,
-                          borderColor: preset.border,
-                        }
-                  }
-                  className="px-3 py-1.5 font-mono text-xs font-bold uppercase rounded-sm border-2 transition-all cursor-pointer"
-                >
-                  {preset.name}
-                </button>
-              );
-            })}
-          </div>
-
-          <div
-            className="flex items-center bg-neutral-900 border-2 border-neutral-700 rounded-sm p-0.5"
-            role="group"
-            aria-label="Preview aspect ratio"
-          >
-            <button
-              type="button"
-              data-testid="bento-ratio-btn-1-1"
-              aria-pressed={previewRatio === '1:1'}
-              onClick={() => handleRatioSelect('1:1')}
-              className={`px-3 py-1.5 font-mono text-xs font-bold uppercase rounded-sm transition-colors cursor-pointer ${
-                previewRatio === '1:1'
-                  ? 'bg-limeclock text-pitch'
-                  : 'text-neutral-400 hover:text-ivory'
-              }`}
-            >
-              1:1 Square
-            </button>
-            <button
-              type="button"
-              data-testid="bento-ratio-btn-9-16"
-              aria-pressed={previewRatio === '9:16'}
-              onClick={() => handleRatioSelect('9:16')}
-              className={`px-3 py-1.5 font-mono text-xs font-bold uppercase rounded-sm transition-colors cursor-pointer ${
-                previewRatio === '9:16'
-                  ? 'bg-limeclock text-pitch'
-                  : 'text-neutral-400 hover:text-ivory'
-              }`}
-            >
-              9:16 Story
-            </button>
-          </div>
-        </div>
-
-        {/* Row 2: Roast vs Clean Mode + Spotlight Tile Switcher */}
-        <div className="pt-3 border-t border-neutral-800 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-[11px] text-neutral-400 uppercase tracking-wider">
-              TONE:
-            </span>
-            <div
-              className="flex items-center bg-neutral-900 border-2 border-neutral-700 rounded-sm p-0.5"
-              role="group"
-              aria-label="Copy mode"
-            >
-              <button
-                type="button"
-                data-testid="bento-copy-mode-roast"
-                aria-pressed={copyMode === 'roast'}
-                onClick={() => handleCopyModeSelect('roast')}
-                className={`px-3 py-1 font-mono text-xs font-bold uppercase rounded-sm transition-colors cursor-pointer ${
-                  copyMode === 'roast'
-                    ? 'bg-flagred text-ivory'
-                    : 'text-neutral-400 hover:text-ivory'
-                }`}
+      {/* 2-Column Studio Split: Bento Card LEFT, Theme Picker & Controls RIGHT (md+) */}
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-6 lg:gap-8 items-start">
+        {/* Left Column: Live Bento Card / 9:16 Story Frame */}
+        <div className="md:col-span-7 lg:col-span-8 flex justify-center">
+          <div className="w-full max-w-[660px]">
+            {previewRatio === '9:16' ? (
+              <div
+                data-testid="bento-story-frame"
+                style={{
+                  backgroundColor: theme.bg,
+                  color: theme.text,
+                  borderColor: theme.outerBorder,
+                  boxShadow: `6px 6px 0 ${theme.outerBorder}`,
+                }}
+                className="w-full rounded-sm border-2 p-5 sm:p-6 transition-colors duration-200"
               >
-                Roast Mode
-              </button>
-              <button
-                type="button"
-                data-testid="bento-copy-mode-clean"
-                aria-pressed={copyMode === 'clean'}
-                onClick={() => handleCopyModeSelect('clean')}
-                className={`px-3 py-1 font-mono text-xs font-bold uppercase rounded-sm transition-colors cursor-pointer ${
-                  copyMode === 'clean' ? 'bg-ivory text-pitch' : 'text-neutral-400 hover:text-ivory'
-                }`}
-              >
-                Clean Mode
-              </button>
-            </div>
-          </div>
-
-          <div
-            className="flex flex-wrap items-center gap-1.5"
-            role="group"
-            aria-label="Spotlight tile metric"
-          >
-            <span className="font-mono text-[11px] text-neutral-400 uppercase tracking-wider mr-1">
-              SPOTLIGHT:
-            </span>
-            {SPOTLIGHT_OPTIONS.map((option) => {
-              const isSelected = spotlight === option.id;
-              return (
-                <button
-                  key={option.id}
-                  type="button"
-                  data-testid={`bento-spotlight-btn-${option.id}`}
-                  aria-pressed={isSelected}
-                  onClick={() => handleSpotlightSelect(option.id)}
-                  className={`px-2.5 py-1 font-mono text-[11px] font-bold uppercase rounded-sm border transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'bg-cobalt text-ivory border-ivory'
-                      : 'bg-neutral-900 text-neutral-400 border-neutral-700 hover:text-ivory hover:border-neutral-500'
-                  }`}
-                >
-                  {option.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
-      {/* Bento Card Preview Stage (1:1 or 9:16 Story Frame) */}
-      <div className="flex justify-center">
-        <div className="w-full max-w-[680px]">
-          {previewRatio === '9:16' ? (
-            <div
-              data-testid="bento-story-frame"
-              style={{
-                backgroundColor: theme.bg,
-                color: theme.text,
-                borderColor: theme.outerBorder,
-                boxShadow: `6px 6px 0 ${theme.outerBorder}`,
-              }}
-              className="w-full rounded-sm border-2 p-5 sm:p-6 transition-colors duration-200"
-            >
-              {/* 9:16 Top Story Header */}
-              <div className="text-center pb-5 pt-1 overflow-visible">
-                <div className="font-mono text-xs uppercase tracking-[0.25em] opacity-80 mb-1.5">
-                  MY {stats.year} IN 64 SQUARES
+                {/* 9:16 Top Story Header */}
+                <div className="text-center pb-5 pt-1 overflow-visible">
+                  <div className="font-mono text-xs uppercase tracking-[0.25em] opacity-80 mb-1.5">
+                    MY {stats.year} IN 64 SQUARES
+                  </div>
+                  <div className="overflow-visible">
+                    <div className="font-serif italic text-4xl sm:text-5xl leading-none pr-2">
+                      {copy.archetypeTitle}
+                    </div>
+                  </div>
+                  <p
+                    style={{ color: theme.muted }}
+                    className="font-sans text-xs sm:text-sm mt-2.5 max-w-lg mx-auto"
+                  >
+                    {copy.storyVerdict}
+                  </p>
                 </div>
-                <div className="overflow-visible">
-                  <div className="font-serif italic text-4xl sm:text-5xl leading-none pr-2">
-                    {copy.archetypeTitle}
+
+                {/* Embedded 1:1 Bento Card (no duplicate shadow) */}
+                <BentoCard
+                  stats={stats}
+                  themeId={themeId}
+                  copyMode={copyMode}
+                  spotlight={spotlight}
+                  showShadow={false}
+                />
+
+                {/* 9:16 Bottom Story Footer with Scannable QR Code */}
+                <div className="pt-5 pb-1 flex items-center justify-between gap-4 px-1">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-mono text-xs font-bold uppercase tracking-widest">
+                      CHESSWRAPPED.COM
+                    </div>
+                    <div className="font-mono text-[10px] opacity-75 uppercase mt-0.5">
+                      ZERO LOGIN • CHESS.COM + LICHESS
+                    </div>
+                    <div
+                      style={{ color: theme.muted }}
+                      className="font-mono text-[10px] mt-1 truncate max-w-[220px] sm:max-w-[380px]"
+                      title={shareUrl}
+                    >
+                      {shareUrl}
+                    </div>
+                  </div>
+
+                  <div className="shrink-0">
+                    <QrCodeSvg
+                      url={shareUrl}
+                      fgColor={qrColors.fgColor}
+                      bgColor={qrColors.bgColor}
+                      size={72}
+                      label={`Shareable QR code for ${stats.displayName}`}
+                      testId="bento-story-qr"
+                    />
                   </div>
                 </div>
-                <p
-                  style={{ color: theme.muted }}
-                  className="font-sans text-xs sm:text-sm mt-2.5 max-w-lg mx-auto"
-                >
-                  {copy.storyVerdict}
-                </p>
               </div>
-
-              {/* Embedded 1:1 Bento Card (no duplicate shadow) */}
+            ) : (
               <BentoCard
                 stats={stats}
                 themeId={themeId}
                 copyMode={copyMode}
                 spotlight={spotlight}
-                showShadow={false}
+                showShadow={true}
               />
+            )}
+          </div>
+        </div>
 
-              {/* 9:16 Bottom Story Footer with Scannable QR Code */}
-              <div className="pt-5 pb-1 flex items-center justify-between gap-4 px-1">
-                <div className="min-w-0 flex-1">
-                  <div className="font-mono text-xs font-bold uppercase tracking-widest">
-                    CHESSWRAPPED.COM
-                  </div>
-                  <div className="font-mono text-[10px] opacity-75 uppercase mt-0.5">
-                    ZERO LOGIN • CHESS.COM + LICHESS
-                  </div>
-                  <div
-                    style={{ color: theme.muted }}
-                    className="font-mono text-[10px] mt-1 truncate max-w-[220px] sm:max-w-[380px]"
-                    title={shareUrl}
+        {/* Right Column: Sticky Theme Picker, Controls & Export Actions */}
+        <aside className="md:col-span-5 lg:col-span-4 md:sticky md:top-24 space-y-4">
+          <div className="bg-neutral-950 border-2 border-neutral-800 p-4 rounded-sm space-y-4">
+            {/* Compact 2-Column Quick Theme Picker */}
+            <div className="space-y-2">
+              <span className="font-mono text-[10px] text-neutral-400 uppercase tracking-widest block">
+                Theme
+              </span>
+              <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Bento theme">
+                {THEME_ORDER.map((id) => {
+                  const preset = THEMES[id];
+                  const isSelected = id === themeId;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      data-testid={`bento-theme-btn-${id}`}
+                      aria-pressed={isSelected}
+                      onClick={() => handleThemeSelect(id)}
+                      style={
+                        isSelected
+                          ? {
+                              backgroundColor: preset.limeBg,
+                              color: preset.limeText,
+                              borderColor: preset.outerBorder,
+                            }
+                          : {
+                              backgroundColor: preset.bg,
+                              color: preset.text,
+                              borderColor: preset.border,
+                            }
+                      }
+                      className="px-2.5 py-2 font-mono text-[10px] font-bold uppercase rounded-sm border-2 transition-all cursor-pointer truncate text-left"
+                    >
+                      {preset.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Ratio & Tone */}
+            <div className="grid grid-cols-2 gap-2 pt-3 border-t border-neutral-800">
+              <div className="space-y-1.5">
+                <span className="font-mono text-[10px] text-neutral-400 uppercase tracking-widest block">
+                  Format
+                </span>
+                <div
+                  className="flex items-center bg-neutral-900 border-2 border-neutral-700 rounded-sm p-0.5"
+                  role="group"
+                  aria-label="Preview aspect ratio"
+                >
+                  <button
+                    type="button"
+                    data-testid="bento-ratio-btn-1-1"
+                    aria-pressed={previewRatio === '1:1'}
+                    onClick={() => handleRatioSelect('1:1')}
+                    className={`flex-1 px-2 py-1.5 font-mono text-[10px] font-bold uppercase rounded-sm transition-colors cursor-pointer ${
+                      previewRatio === '1:1'
+                        ? 'bg-limeclock text-pitch'
+                        : 'text-neutral-400 hover:text-ivory'
+                    }`}
                   >
-                    {shareUrl}
-                  </div>
+                    1:1 Square
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="bento-ratio-btn-9-16"
+                    aria-pressed={previewRatio === '9:16'}
+                    onClick={() => handleRatioSelect('9:16')}
+                    className={`flex-1 px-2 py-1.5 font-mono text-[10px] font-bold uppercase rounded-sm transition-colors cursor-pointer ${
+                      previewRatio === '9:16'
+                        ? 'bg-limeclock text-pitch'
+                        : 'text-neutral-400 hover:text-ivory'
+                    }`}
+                  >
+                    9:16 Story
+                  </button>
                 </div>
+              </div>
 
-                <div className="shrink-0">
-                  <QrCodeSvg
-                    url={shareUrl}
-                    fgColor={qrColors.fgColor}
-                    bgColor={qrColors.bgColor}
-                    size={72}
-                    label={`Shareable QR code for ${stats.displayName}`}
-                    testId="bento-story-qr"
-                  />
+              <div className="space-y-1.5">
+                <span className="font-mono text-[10px] text-neutral-400 uppercase tracking-widest block">
+                  Tone
+                </span>
+                <div
+                  className="flex items-center bg-neutral-900 border-2 border-neutral-700 rounded-sm p-0.5"
+                  role="group"
+                  aria-label="Copy mode"
+                >
+                  <button
+                    type="button"
+                    data-testid="bento-copy-mode-roast"
+                    aria-pressed={copyMode === 'roast'}
+                    onClick={() => handleCopyModeSelect('roast')}
+                    className={`flex-1 px-2 py-1.5 font-mono text-[10px] font-bold uppercase rounded-sm transition-colors cursor-pointer ${
+                      copyMode === 'roast'
+                        ? 'bg-flagred text-ivory'
+                        : 'text-neutral-400 hover:text-ivory'
+                    }`}
+                  >
+                    Roast Mode
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="bento-copy-mode-clean"
+                    aria-pressed={copyMode === 'clean'}
+                    onClick={() => handleCopyModeSelect('clean')}
+                    className={`flex-1 px-2 py-1.5 font-mono text-[10px] font-bold uppercase rounded-sm transition-colors cursor-pointer ${
+                      copyMode === 'clean'
+                        ? 'bg-ivory text-pitch'
+                        : 'text-neutral-400 hover:text-ivory'
+                    }`}
+                  >
+                    Clean Mode
+                  </button>
                 </div>
               </div>
             </div>
-          ) : (
-            <BentoCard
-              stats={stats}
-              themeId={themeId}
-              copyMode={copyMode}
-              spotlight={spotlight}
-              showShadow={true}
-            />
+
+            {/* Spotlight Metric (2x2 grid) */}
+            <div className="space-y-1.5 pt-3 border-t border-neutral-800">
+              <span className="font-mono text-[10px] text-neutral-400 uppercase tracking-widest block">
+                Spotlight
+              </span>
+              <div
+                className="grid grid-cols-2 gap-1.5"
+                role="group"
+                aria-label="Spotlight tile metric"
+              >
+                {SPOTLIGHT_OPTIONS.map((option) => {
+                  const isSelected = spotlight === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      data-testid={`bento-spotlight-btn-${option.id}`}
+                      aria-pressed={isSelected}
+                      onClick={() => handleSpotlightSelect(option.id)}
+                      className={`px-2 py-1.5 font-mono text-[10px] font-bold uppercase rounded-sm border transition-colors cursor-pointer truncate ${
+                        isSelected
+                          ? 'bg-cobalt text-ivory border-ivory'
+                          : 'bg-neutral-900 text-neutral-400 border-neutral-700 hover:text-ivory hover:border-neutral-500'
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Inline Accessible Fallback Status */}
+          {inlineStatus && (
+            <div
+              role="status"
+              data-testid="bento-inline-status"
+              className={`px-4 py-2.5 border-2 rounded-sm font-mono text-xs font-bold uppercase tracking-wider text-center ${inlineStatusToneClass[inlineStatus.tone]}`}
+            >
+              {inlineStatus.text}
+            </div>
           )}
-        </div>
-      </div>
 
-      {/* Inline Accessible Fallback Status (when onShowToast / onCompareRivalry not provided) */}
-      {inlineStatus && (
-        <div
-          role="status"
-          data-testid="bento-inline-status"
-          className={`max-w-[680px] mx-auto px-4 py-2.5 border-2 rounded-sm font-mono text-xs font-bold uppercase tracking-wider text-center ${inlineStatusToneClass[inlineStatus.tone]}`}
-        >
-          {inlineStatus.text}
-        </div>
-      )}
+          {/* Export & Share Actions */}
+          <div className="bg-neutral-950 border-2 border-neutral-800 p-4 rounded-sm space-y-2.5">
+            <button
+              type="button"
+              data-testid="download-png-1-1-btn"
+              disabled={isExporting}
+              onClick={() => void handleExportPng('1:1')}
+              className="w-full px-4 py-3 bg-limeclock text-pitch font-mono text-xs font-bold uppercase tracking-wider rounded-sm brutal-btn cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              {isExporting ? 'Exporting…' : '⬇ Download 1:1 PNG (1080×1080)'}
+            </button>
 
-      {/* Primary Export & Share Actions */}
-      <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-        <button
-          type="button"
-          data-testid="download-png-1-1-btn"
-          disabled={isExporting}
-          onClick={() => void handleExportPng('1:1')}
-          className="px-5 py-3 bg-limeclock text-pitch font-mono text-xs sm:text-sm font-bold uppercase tracking-wider rounded-sm brutal-btn cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-        >
-          {isExporting ? 'Exporting…' : '⬇ Download 1:1 PNG (1080×1080)'}
-        </button>
+            <button
+              type="button"
+              data-testid="download-png-9-16-btn"
+              disabled={isExporting}
+              onClick={() => void handleExportPng('9:16')}
+              className="w-full px-4 py-3 bg-cobalt text-ivory font-mono text-xs font-bold uppercase tracking-wider rounded-sm brutal-btn cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              {isExporting ? 'Exporting…' : '⬇ Download 9:16 Story PNG (1080×1920)'}
+            </button>
 
-        <button
-          type="button"
-          data-testid="download-png-9-16-btn"
-          disabled={isExporting}
-          onClick={() => void handleExportPng('9:16')}
-          className="px-5 py-3 bg-cobalt text-ivory font-mono text-xs sm:text-sm font-bold uppercase tracking-wider rounded-sm brutal-btn cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-        >
-          {isExporting ? 'Exporting…' : '⬇ Download 9:16 Story PNG (1080×1920)'}
-        </button>
+            <div className={`grid gap-2 ${webShareAvailable ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              <button
+                type="button"
+                data-testid="copy-share-link-btn"
+                onClick={() => void handleCopyLink()}
+                className="px-3 py-2.5 bg-neutral-900 border-2 border-ivory hover:border-limeclock text-ivory font-mono text-[11px] font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer"
+              >
+                {copiedLink ? '✓ Link Copied' : '🔗 Copy Share Link'}
+              </button>
 
-        <button
-          type="button"
-          data-testid="copy-share-link-btn"
-          onClick={() => void handleCopyLink()}
-          className="px-4 py-3 bg-neutral-900 border-2 border-ivory hover:border-limeclock text-ivory font-mono text-xs sm:text-sm font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer"
-        >
-          {copiedLink ? '✓ Link Copied' : '🔗 Copy Share Link'}
-        </button>
+              {webShareAvailable && (
+                <button
+                  type="button"
+                  data-testid="web-share-btn"
+                  disabled={isExporting}
+                  onClick={() => void handleWebShare()}
+                  className="px-3 py-2.5 bg-blitzamber text-pitch font-mono text-[11px] font-bold uppercase tracking-wider rounded-sm brutal-btn cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  {isExporting ? 'Sharing…' : '↗ Share Card'}
+                </button>
+              )}
+            </div>
+          </div>
 
-        {webShareAvailable && (
-          <button
-            type="button"
-            data-testid="web-share-btn"
-            disabled={isExporting}
-            onClick={() => void handleWebShare()}
-            className="px-4 py-3 bg-blitzamber text-pitch font-mono text-xs sm:text-sm font-bold uppercase tracking-wider rounded-sm brutal-btn cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-          >
-            {isExporting ? 'Sharing…' : '↗ Share Card'}
-          </button>
-        )}
-      </div>
+          {/* Secondary Navigation */}
+          <div className="flex flex-col gap-2">
+            <button
+              type="button"
+              data-testid="compare-rivalry-btn"
+              onClick={handleCompareRivalry}
+              className="w-full px-4 py-2.5 bg-neutral-900 border-2 border-neutral-700 hover:border-blitzamber text-ivory font-mono text-xs font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer"
+            >
+              ⚔ Compare in Rivalry Mode
+            </button>
 
-      {/* Secondary Navigation & Phase 4 Hook */}
-      <div className="flex flex-wrap items-center justify-center gap-3">
-        <button
-          type="button"
-          data-testid="replay-story-btn"
-          onClick={handleReplay}
-          className="px-4 py-2.5 bg-neutral-900 border-2 border-neutral-700 hover:border-limeclock text-ivory font-mono text-xs font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer"
-        >
-          ↺ Replay 7-Slide Story
-        </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="replay-story-btn"
+                onClick={handleReplay}
+                className="px-3 py-2 bg-neutral-900 border-2 border-neutral-700 hover:border-limeclock text-ivory font-mono text-[11px] font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer"
+              >
+                ↺ Replay 7-Slide Story
+              </button>
 
-        <button
-          type="button"
-          data-testid="compare-rivalry-btn"
-          onClick={handleCompareRivalry}
-          className="px-4 py-2.5 bg-neutral-900 border-2 border-neutral-700 hover:border-blitzamber text-ivory font-mono text-xs font-bold uppercase tracking-wider rounded-sm transition-colors inline-flex items-center gap-2 cursor-pointer"
-        >
-          <span>⚔ Compare in Rivalry Mode</span>
-        </button>
-
-        <button
-          type="button"
-          data-testid="back-home-btn"
-          onClick={handleBack}
-          className="px-4 py-2.5 bg-neutral-900 border-2 border-neutral-700 hover:border-ivory text-ivory font-mono text-xs font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer"
-        >
-          + Run Another Player
-        </button>
+              <button
+                type="button"
+                data-testid="back-home-btn"
+                onClick={handleBack}
+                className="px-3 py-2 bg-neutral-900 border-2 border-neutral-700 hover:border-ivory text-ivory font-mono text-[11px] font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer"
+              >
+                + Run Another Player
+              </button>
+            </div>
+          </div>
+        </aside>
       </div>
     </section>
   );
