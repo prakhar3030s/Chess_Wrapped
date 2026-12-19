@@ -1,5 +1,6 @@
 import type { FormEvent } from 'react';
 import { SAMPLE_LEGENDS, type SampleLegendEntry } from '../data/sampleLegends.js';
+import type { LegendDataSource, LegendId } from '../types/index.js';
 import { sfx } from '../utils/sfx.js';
 
 export interface LandingViewProps {
@@ -14,6 +15,11 @@ export interface LandingViewProps {
   onSeasonYearChange: (year: 2025 | 2026) => void;
   onSubmit: (e: FormEvent<HTMLFormElement>) => void;
   onSelectLegend: (legend: SampleLegendEntry) => void;
+  legendEntries?: readonly SampleLegendEntry[];
+  legendSources?: Partial<Record<LegendId, { source: LegendDataSource; verifiedAt?: string }>>;
+  refreshingLegendId?: LegendId | null;
+  onSelectLegendBento?: (legend: SampleLegendEntry) => void;
+  onRefreshLegend?: (legendId: LegendId) => void;
 }
 
 const FEATURE_BADGES = [
@@ -35,7 +41,17 @@ export function LandingView({
   onSeasonYearChange,
   onSubmit,
   onSelectLegend,
+  legendEntries = SAMPLE_LEGENDS,
+  legendSources,
+  refreshingLegendId = null,
+  onSelectLegendBento,
+  onRefreshLegend,
 }: LandingViewProps) {
+  const liveCount = legendEntries.reduce((acc, entry) => {
+    const src = legendSources?.[entry.id]?.source ?? 'sample';
+    return src === 'live' ? acc + 1 : acc;
+  }, 0);
+  const isAnyRefreshing = refreshingLegendId !== null && refreshingLegendId !== undefined;
   return (
     <section className="space-y-12">
       {/* Hero + Lookup Form Grid */}
@@ -188,7 +204,7 @@ export function LandingView({
 
       {/* Pre-Wrapped Grandmaster & Creator Legends */}
       <div className="pt-4">
-        <div className="flex flex-wrap items-end justify-between gap-2 mb-5 border-b-2 border-neutral-800 pb-3">
+        <div className="flex flex-wrap items-end justify-between gap-3 mb-5 border-b-2 border-neutral-800 pb-3">
           <div>
             <span className="font-mono text-xs font-bold uppercase tracking-widest text-blitzamber">
               INSTANT 0.1S PREVIEW
@@ -197,57 +213,122 @@ export function LandingView({
               PRE-WRAPPED LEGENDS
             </h2>
           </div>
-          <span className="font-mono text-xs text-neutral-400 uppercase">
-            TAP ANY LEGEND TO LAUNCH STORY →
-          </span>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <span
+              data-testid="legends-source-indicator"
+              className={`px-2.5 py-1 border font-mono text-[11px] font-bold uppercase tracking-wider rounded-sm ${
+                liveCount > 0
+                  ? 'bg-limeclock/15 border-limeclock text-limeclock'
+                  : 'bg-neutral-900 border-blitzamber/60 text-blitzamber'
+              }`}
+            >
+              {liveCount > 0
+                ? `LIVE: ${liveCount}/${legendEntries.length} REFRESHED`
+                : 'SAMPLE DATA (< 0.1S)'}
+            </span>
+            <span className="font-mono text-xs text-neutral-400 uppercase">
+              TAP ANY LEGEND FOR STORY OR BENTO →
+            </span>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {SAMPLE_LEGENDS.map((legend) => {
+          {legendEntries.map((legend) => {
             const { stats } = legend;
+            const sourceEntry = legendSources?.[legend.id];
+            const isLive = sourceEntry?.source === 'live';
+            const isThisRefreshing = refreshingLegendId === legend.id;
+            const avatarSrc = stats.avatarUrl ?? `/avatars/${legend.id}.svg`;
             const handleParts = [
               stats.chessComHandle ? `@${stats.chessComHandle}` : '',
               stats.lichessHandle ? `@${stats.lichessHandle}` : '',
             ].filter(Boolean);
 
             return (
-              <button
+              <div
                 key={legend.id}
-                type="button"
-                data-testid={`legend-card-${legend.id}`}
-                onClick={() => {
-                  sfx.playPieceSnap();
-                  onSelectLegend(legend);
-                }}
-                className="text-left brutal-card-dark p-4 rounded-sm flex flex-col justify-between gap-3 cursor-pointer group"
+                className="brutal-card-dark rounded-sm flex flex-col justify-between overflow-hidden"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="w-10 h-10 bg-limeclock text-pitch font-display font-extrabold text-lg flex items-center justify-center border-2 border-ivory rounded-sm">
-                    {stats.monogram}
+                <button
+                  type="button"
+                  data-testid={`legend-card-${legend.id}`}
+                  onClick={() => {
+                    sfx.playPieceSnap();
+                    onSelectLegend(legend);
+                  }}
+                  className="text-left p-4 flex-1 flex flex-col justify-between gap-3 cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-limeclock"
+                >
+                  <div className="flex items-start justify-between gap-2 w-full">
+                    <div className="flex items-center gap-2">
+                      <img
+                        src={avatarSrc}
+                        alt={stats.displayName}
+                        width={40}
+                        height={40}
+                        className="w-10 h-10 rounded-sm border-2 border-ivory object-cover bg-pitch shrink-0"
+                      />
+                      <span className="px-1.5 py-0.5 bg-limeclock text-pitch font-display font-extrabold text-xs border border-ivory rounded-sm">
+                        {stats.monogram}
+                      </span>
+                    </div>
+                    <span
+                      data-testid={`legend-source-badge-${legend.id}`}
+                      className={`px-2 py-0.5 border font-mono text-[10px] font-bold uppercase rounded-sm text-right ${
+                        isLive
+                          ? 'bg-limeclock text-pitch border-pitch'
+                          : 'bg-neutral-900 border-blitzamber/60 text-blitzamber'
+                      }`}
+                    >
+                      {isLive ? 'LIVE • 2026' : 'SAMPLE • INSTANT DEMO'}
+                    </span>
                   </div>
-                  <span className="px-2 py-0.5 bg-neutral-900 border border-blitzamber/60 text-blitzamber font-mono text-[10px] font-bold uppercase rounded-sm">
-                    INSTANT DEMO
-                  </span>
-                </div>
 
-                <div>
-                  <div className="font-display font-extrabold text-lg uppercase text-ivory group-hover:text-limeclock transition-colors">
-                    {stats.displayName}
+                  <div className="w-full">
+                    <div className="font-display font-extrabold text-lg uppercase text-ivory group-hover:text-limeclock transition-colors">
+                      {stats.displayName}
+                    </div>
+                    <div className="font-mono text-[11px] text-neutral-400 mt-0.5 truncate">
+                      {handleParts.join(' • ')}
+                    </div>
                   </div>
-                  <div className="font-mono text-[11px] text-neutral-400 mt-0.5">
-                    {handleParts.join(' • ')}
-                  </div>
-                </div>
 
-                <div className="pt-2 border-t border-neutral-800 flex items-center justify-between gap-2">
-                  <span className="font-serif italic text-base text-limeclock">
-                    {stats.archetype.name}
-                  </span>
-                  <span className="font-mono text-[11px] text-neutral-300 font-bold">
-                    {stats.totalGames.toLocaleString('en-US')} GM
-                  </span>
+                  <div className="pt-2 border-t border-neutral-800 flex items-center justify-between gap-2 w-full">
+                    <span className="font-serif italic text-base text-limeclock truncate">
+                      {stats.archetype.name}
+                    </span>
+                    <span className="font-mono text-[11px] text-neutral-300 font-bold shrink-0">
+                      {stats.totalGames.toLocaleString('en-US')} GM
+                    </span>
+                  </div>
+                </button>
+
+                <div className="px-3 py-2.5 bg-neutral-950/90 border-t border-neutral-800 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    data-testid={`legend-bento-${legend.id}`}
+                    onClick={() => {
+                      sfx.playPieceSnap();
+                      onSelectLegendBento?.(legend);
+                    }}
+                    className="px-2.5 py-1 bg-neutral-900 border border-neutral-700 hover:border-limeclock hover:text-limeclock text-ivory font-mono text-[10px] font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer"
+                  >
+                    Bento Card →
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`legend-refresh-${legend.id}`}
+                    disabled={isAnyRefreshing}
+                    onClick={() => {
+                      sfx.playClockTick();
+                      onRefreshLegend?.(legend.id);
+                    }}
+                    className="px-2.5 py-1 bg-neutral-900 border border-neutral-700 hover:border-blitzamber hover:text-blitzamber text-neutral-300 font-mono text-[10px] font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {isThisRefreshing ? 'Refreshing…' : '↻ Refresh Live'}
+                  </button>
                 </div>
-              </button>
+              </div>
             );
           })}
         </div>

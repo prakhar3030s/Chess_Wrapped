@@ -315,7 +315,7 @@ describe('P3-M3: <BentoPreview /> Interactive Studio Controls & Actions', () => 
     // Compare in Rivalry Mode without onCompareRivalry uses accessible inline status
     fireEvent.click(screen.getByTestId('compare-rivalry-btn'));
     expect(screen.getByTestId('bento-inline-status')).toHaveTextContent(
-      '2-Player Rivalry Mode — Coming in Phase 4',
+      'Rivalry comparison ready — open 2P Rivalry mode to compare',
     );
 
     // Mock Canvas + fonts + URL object creation for PNG export

@@ -229,7 +229,7 @@ export function BentoPreview({
       onCompareRivalry(stats);
     } else {
       setInlineStatus({
-        text: '2-Player Rivalry Mode — Coming in Phase 4',
+        text: 'Rivalry comparison ready — open 2P Rivalry mode to compare',
         tone: 'amber',
       });
     }
@@ -550,9 +550,6 @@ export function BentoPreview({
           className="px-4 py-2.5 bg-neutral-900 border-2 border-neutral-700 hover:border-blitzamber text-ivory font-mono text-xs font-bold uppercase tracking-wider rounded-sm transition-colors inline-flex items-center gap-2 cursor-pointer"
         >
           <span>⚔ Compare in Rivalry Mode</span>
-          <span className="px-1.5 py-0.5 bg-neutral-800 border border-neutral-600 text-blitzamber text-[10px] leading-none rounded-sm">
-            Phase 4
-          </span>
         </button>
 
         <button

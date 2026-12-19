@@ -496,3 +496,90 @@ export interface ExportPngResult {
   fontsReady: boolean;
   fontsTimedOut: boolean;
 }
+
+export type LegendId = 'hikaru' | 'gotham' | 'magnus' | 'rosen';
+export type LegendDataSource = 'sample' | 'live';
+
+export interface LegendCandidateConfig {
+  id: LegendId;
+  displayName: string;
+  monogram: string;
+  timeZone: string;
+  chessComCandidates: readonly string[];
+  lichessCandidates: readonly string[];
+  accentColor: string;
+  taglineHint?: string;
+}
+
+export interface LegendSnapshotEntry {
+  id: LegendId;
+  tagline: string;
+  avatarAsset: string;
+  source: 'live' | 'verified_snapshot';
+  verifiedAt: string;
+  handlesVerified: {
+    chessCom: string;
+    lichess: string;
+  };
+  stats: ChessWrappedStats;
+  opponents: OpponentRecord[];
+}
+
+export interface LegendsSnapshotFile {
+  version: 1;
+  seasonYear: 2026;
+  generatedAt: string;
+  legends: LegendSnapshotEntry[];
+}
+
+export interface RivalryPlayerInput {
+  chessComHandle: string;
+  lichessHandle: string;
+}
+
+export interface RivalryPlayerData {
+  stats: ChessWrappedStats;
+  opponents: OpponentRecord[];
+  source: 'live' | 'cache' | 'legend';
+}
+
+export interface CompatibilityBreakdown {
+  timeControlOverlap: number;
+  moveLengthScore: number;
+  openingOverlap: number;
+  lateNightScore: number;
+}
+
+export interface CompatibilityScoreResult {
+  score: number;
+  chaosScore: number;
+  label: string;
+  summary: string;
+  breakdown: CompatibilityBreakdown;
+  sharedOpenings: string[];
+}
+
+export interface RivalryComparisonResult {
+  year: number;
+  p1: ChessWrappedStats;
+  p2: ChessWrappedStats;
+  h2h: HeadToHeadSummary;
+  hasSharedPlatform: boolean;
+  compatibility: CompatibilityScoreResult;
+  mutualOpponents: MutualOpponentRecord[];
+  mutualVictims: MutualOpponentRecord[];
+  eloLeader: 'p1' | 'p2' | 'tie';
+  eloDiff: number;
+  volumeLeader: 'p1' | 'p2' | 'tie';
+  tiltLoser: 'p1' | 'p2' | 'tie' | 'none';
+  flagKing: 'p1' | 'p2' | 'tie';
+  verdict: string;
+}
+
+export interface ExportRivalryPosterOptions {
+  comparison: RivalryComparisonResult;
+  themeId: ThemeId;
+  ratio: PreviewRatio;
+  shareUrl: string;
+  fontTimeoutMs?: number;
+}

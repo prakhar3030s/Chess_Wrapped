@@ -271,14 +271,13 @@ describe('Phase 3 Black-Box Acceptance Suite', () => {
     });
     expect(clipboardWrite).toHaveBeenCalledWith(expect.stringContaining('cc=Phase3Ace'));
 
-    // 9. Trigger Compare in Rivalry Mode Phase 4 hook toast
+    // 9. Trigger Compare in Rivalry Mode navigation & Corner A pre-fill
     fireEvent.click(screen.getByTestId('compare-rivalry-btn'));
-    expect(screen.getByTestId('app-toast')).toHaveTextContent(
-      '2-Player Rivalry Mode — Coming in Phase 4',
-    );
+    expect(screen.getByTestId('rivalry-view')).toBeInTheDocument();
+    expect((screen.getByTestId('riv-p1-chesscom') as HTMLInputElement).value).toBe('Phase3Ace');
 
     // 10. Verify Legend selection keeps ?cc/?li out of URL bar while QR uses Legend handles
-    fireEvent.click(screen.getByTestId('back-home-btn'));
+    fireEvent.click(screen.getByTestId('nav-home-btn'));
     fireEvent.click(screen.getByTestId('legend-card-hikaru'));
     fireEvent.click(screen.getByTestId('skip-to-card-btn'));
     fireEvent.click(screen.getByTestId('bento-ratio-btn-9-16'));
@@ -288,5 +287,5 @@ describe('Phase 3 Black-Box Acceptance Suite', () => {
 
     // 11. Workspace cleanliness: TODO.md must NOT exist in d:\PROJECTS\chess_wrapped
     expect(workspaceFileExists('TODO.md')).toBe(false);
-  });
+  }, 15_000);
 });

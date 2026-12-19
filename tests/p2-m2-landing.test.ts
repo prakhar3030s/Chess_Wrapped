@@ -79,7 +79,7 @@ describe('P2-M2: Navbar Component', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders brand year, mode pills with Phase 4 badge, and toggles SFX state', () => {
+  it('renders brand year, mode pills with active state, and toggles SFX state', () => {
     const onGoHome = vi.fn();
     const onToggleSfx = vi.fn();
     const onRivalryClick = vi.fn();
@@ -102,9 +102,13 @@ describe('P2-M2: Navbar Component', () => {
     fireEvent.click(homeBtn);
     expect(onGoHome).toHaveBeenCalledTimes(1);
 
-    expect(screen.getByText('Solo Wrapped')).toBeInTheDocument();
-    const rivalryBtn = screen.getByRole('button', { name: /2P Rivalry/i });
-    expect(rivalryBtn).toHaveTextContent('Phase 4');
+    const soloBtn = screen.getByTestId('nav-solo-btn');
+    expect(soloBtn).toHaveTextContent('Solo Wrapped');
+    expect(soloBtn).toHaveAttribute('aria-current', 'page');
+
+    const rivalryBtn = screen.getByTestId('nav-rivalry-btn');
+    expect(rivalryBtn).toHaveTextContent('2P Rivalry');
+    expect(rivalryBtn).not.toHaveTextContent('Phase 4');
     fireEvent.click(rivalryBtn);
     expect(onRivalryClick).toHaveBeenCalledTimes(1);
 
@@ -120,10 +124,12 @@ describe('P2-M2: Navbar Component', () => {
         sfxEnabled: true,
         onToggleSfx,
         onGoHome,
+        activeMode: 'rivalry',
       }),
     );
 
     expect(screen.getByTestId('nav-home-btn')).toHaveTextContent('CHESS WRAPPED // 2025');
+    expect(screen.getByTestId('nav-rivalry-btn')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('sfx-toggle-btn')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('sfx-toggle-btn')).toHaveTextContent('🔊 SFX: ON');
   });

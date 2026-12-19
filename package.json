@@ -12,7 +12,9 @@
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\" \"tests/**/*.ts\"",
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\" \"tests/**/*.ts\"",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "prebake:legends": "node scripts/runPrebake.mjs --allow-offline-fallback",
+    "prebake:legends:live": "node scripts/runPrebake.mjs"
   },
   "dependencies": {
     "@fontsource/instrument-serif": "^5.1.1",
