@@ -41,8 +41,20 @@ export function generateQrMatrix(url: string, quietZone = 2): QrMatrixResult {
 }
 
 export function getQrThemeColors(theme: ThemeTokens): QrThemeColors {
+  if (theme.id === 'editorial') {
+    return {
+      bgColor: theme.bg,
+      fgColor: theme.text,
+    };
+  }
+  if (theme.id === 'hot-poster' || theme.id === 'emerald-poster' || theme.id === 'cobalt-lime') {
+    return {
+      bgColor: '#FFFFFF',
+      fgColor: '#0A0A0A',
+    };
+  }
   return {
-    bgColor: theme.id === 'editorial' ? theme.bg : theme.text,
-    fgColor: theme.id === 'editorial' ? theme.text : theme.bg,
+    bgColor: theme.text,
+    fgColor: theme.bg,
   };
 }

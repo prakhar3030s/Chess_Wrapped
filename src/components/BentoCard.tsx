@@ -1,4 +1,10 @@
 import { useEffect, useState } from 'react';
+import {
+  CarbonGlassCard,
+  EditorialPosterCard,
+  HeroGridCard,
+  PopBentoCard,
+} from './BentoCardLayouts.js';
 import { THEMES } from '../themes/tokens.js';
 import type { ChessWrappedStats, CopyMode, SpotlightMetricId, ThemeId } from '../types/index.js';
 import {
@@ -59,6 +65,29 @@ export function BentoCard({
   );
 
   const showAvatarImg = Boolean(stats.avatarUrl && stats.avatarUrl.trim() && !imgError);
+
+  if (theme.layoutArchetype && theme.layoutArchetype !== 'brutalist-bento') {
+    const layoutProps = {
+      stats,
+      theme,
+      copy,
+      spotlightData,
+      showAvatarImg,
+      onAvatarError: () => setImgError(true),
+      showShadow,
+      testId,
+    };
+    switch (theme.layoutArchetype) {
+      case 'pop-bento':
+        return <PopBentoCard {...layoutProps} />;
+      case 'hero-grid':
+        return <HeroGridCard {...layoutProps} />;
+      case 'editorial-poster':
+        return <EditorialPosterCard {...layoutProps} />;
+      case 'carbon-glass':
+        return <CarbonGlassCard {...layoutProps} />;
+    }
+  }
 
   return (
     <div

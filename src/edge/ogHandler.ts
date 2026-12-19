@@ -1,4 +1,5 @@
 import { LEGENDS_SNAPSHOT } from '../data/legendsSnapshot.js';
+import { THEME_ORDER } from '../themes/tokens.js';
 import type { ChessWrappedStats, ThemeId } from '../types/index.js';
 import { resolveTimeZone } from '../utils/timezone.js';
 import { buildEdgeWrappedCacheKey, type EdgeCacheStore } from './cacheStore.js';
@@ -8,7 +9,7 @@ export interface OgEdgeHandlerDeps {
   cache?: EdgeCacheStore;
 }
 
-const VALID_THEMES: ReadonlySet<ThemeId> = new Set(['neon', 'editorial', 'felt', 'midnight']);
+const VALID_THEMES: ReadonlySet<ThemeId> = new Set(THEME_ORDER);
 
 function cleanHandle(raw: string | null): string {
   return (raw ?? '').trim().replace(/^@+/, '').trim();

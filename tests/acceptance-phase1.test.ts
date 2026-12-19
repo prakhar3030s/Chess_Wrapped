@@ -170,9 +170,13 @@ describe('Phase 1 Black-Box Acceptance Suite', () => {
   });
 
   it('verifies WCAG AA contrast across all 4 theme presets (neon, editorial, felt, midnight)', () => {
-    expect(THEME_ORDER).toEqual(['neon', 'editorial', 'felt', 'midnight']);
+    expect(THEME_ORDER).toContain('neon');
+    expect(THEME_ORDER).toContain('editorial');
+    expect(THEME_ORDER).toContain('felt');
+    expect(THEME_ORDER).toContain('midnight');
+    expect(THEME_ORDER.length).toBeGreaterThanOrEqual(4);
     const reports = verifyAllThemesContrast(THEMES);
-    expect(reports).toHaveLength(4);
+    expect(reports).toHaveLength(THEME_ORDER.length);
 
     for (const report of reports) {
       expect(report.passesAll, `Theme ${report.themeId} failed contrast check`).toBe(true);

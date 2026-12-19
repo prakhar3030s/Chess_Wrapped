@@ -20,6 +20,12 @@ import {
 import { waitForFontsReady } from '../utils/fonts.js';
 import { generateQrMatrix, getQrThemeColors } from '../utils/qrCode.js';
 import {
+  drawCarbonGlassOnCanvas,
+  drawEditorialPosterOnCanvas,
+  drawHeroGridOnCanvas,
+  drawPopBentoOnCanvas,
+} from './bentoLayoutCanvas.js';
+import {
   computeItalicSerifSafeBounds,
   fitFontSizeToWidth,
   truncateCanvasText,
@@ -86,6 +92,22 @@ function drawBentoCardOnCanvas(
   },
 ): void {
   const { stats, theme, copy, options, offsetX, offsetY, cardSize } = params;
+  if (theme.layoutArchetype === 'pop-bento') {
+    drawPopBentoOnCanvas(ctx, params);
+    return;
+  }
+  if (theme.layoutArchetype === 'hero-grid') {
+    drawHeroGridOnCanvas(ctx, params);
+    return;
+  }
+  if (theme.layoutArchetype === 'editorial-poster') {
+    drawEditorialPosterOnCanvas(ctx, params);
+    return;
+  }
+  if (theme.layoutArchetype === 'carbon-glass') {
+    drawCarbonGlassOnCanvas(ctx, params);
+    return;
+  }
   const s = cardSize / 1080;
 
   const pad = 36 * s;

@@ -5,11 +5,34 @@ export type PlatformSpeedKey = `${Platform}:${TimeClass}`;
 export type GameOutcome = 'win' | 'draw' | 'loss';
 export type PlayerColor = 'white' | 'black';
 
-export type ThemeId = 'neon' | 'editorial' | 'felt' | 'midnight';
+export type ThemeId =
+  | 'neon'
+  | 'editorial'
+  | 'felt'
+  | 'midnight'
+  | 'pop-bento'
+  | 'terminal-emerald'
+  | 'hot-poster'
+  | 'cobalt-lime'
+  | 'carbon-glass'
+  | 'emerald-poster';
+
+export type BentoLayoutArchetype =
+  'brutalist-bento' | 'pop-bento' | 'hero-grid' | 'editorial-poster' | 'carbon-glass';
 
 export interface ThemeTokens {
   id: ThemeId;
   name: string;
+  layoutArchetype?: BentoLayoutArchetype;
+  avatarShape?: 'rounded-square' | 'circle';
+  canvasGrid?: boolean;
+  radialGlowColor?: string;
+  statusDotColor?: string;
+  dividerColor?: string;
+  pillBadgeBg?: string;
+  pillBadgeText?: string;
+  accentTileBg?: string;
+  accentTileText?: string;
   bg: string;
   surface: string;
   border: string;

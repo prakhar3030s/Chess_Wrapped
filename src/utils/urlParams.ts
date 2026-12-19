@@ -1,3 +1,4 @@
+import { THEME_ORDER } from '../themes/tokens.js';
 import type { ThemeId } from '../types';
 
 export interface WrappedUrlParams {
@@ -19,7 +20,7 @@ export interface RivalryUrlParams {
   hasBothPlayers: boolean;
 }
 
-const VALID_THEMES: ReadonlySet<ThemeId> = new Set(['neon', 'editorial', 'felt', 'midnight']);
+const VALID_THEMES: ReadonlySet<ThemeId> = new Set(THEME_ORDER);
 
 function normalizeHandle(raw: string | null | undefined): string {
   if (!raw) return '';

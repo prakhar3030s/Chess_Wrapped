@@ -27,8 +27,19 @@ describe('M1 Design Tokens & WCAG AA Contrast', () => {
       cobalt: '#3B49DF',
       lavender: '#C4B5FD',
     });
-    expect(THEME_ORDER).toEqual(['neon', 'editorial', 'felt', 'midnight']);
-    expect(Object.keys(THEMES)).toEqual(['neon', 'editorial', 'felt', 'midnight']);
+    expect(THEME_ORDER).toEqual([
+      'neon',
+      'editorial',
+      'felt',
+      'midnight',
+      'pop-bento',
+      'terminal-emerald',
+      'hot-poster',
+      'cobalt-lime',
+      'carbon-glass',
+      'emerald-poster',
+    ]);
+    expect(Object.keys(THEMES)).toEqual([...THEME_ORDER]);
   });
 
   it('computes WCAG 2.1 luminance and contrast ratios accurately', () => {
@@ -39,9 +50,9 @@ describe('M1 Design Tokens & WCAG AA Contrast', () => {
     expect(() => getRelativeLuminance('not-a-hex')).toThrow();
   });
 
-  it('passes WCAG AA contrast across all 4 themes (4.5:1 text, 3.0:1 outer frame)', () => {
+  it('passes WCAG AA contrast across all 10 themes (4.5:1 text, 3.0:1 outer frame)', () => {
     const reports = verifyAllThemesContrast();
-    expect(reports).toHaveLength(4);
+    expect(reports).toHaveLength(10);
 
     for (const report of reports) {
       expect(report.passesAll).toBe(true);

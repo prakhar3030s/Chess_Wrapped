@@ -35,6 +35,92 @@ export function getBannerLabelColor(theme: ThemeTokens): string {
   return theme.id === 'editorial' ? '#D4CFC4' : theme.muted;
 }
 
+const MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const;
+
+const DAY_NAMES = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+] as const;
+
+export interface PeakMomentsSummary {
+  bestMonth: string;
+  bestMonthCount: number;
+  bestDay: string;
+  bestDayShort: string;
+  bestDayCount: number;
+  longestStreakDays: number;
+}
+
+export function derivePeakMoments(stats: ChessWrappedStats): PeakMomentsSummary {
+  let bestMonthIdx = 0;
+  let bestMonthCount = -1;
+  for (let i = 0; i < 12; i++) {
+    const count = stats.monthlyCounts[i] ?? 0;
+    if (count > bestMonthCount) {
+      bestMonthCount = count;
+      bestMonthIdx = i;
+    }
+  }
+
+  const dayTotals = [0, 0, 0, 0, 0, 0, 0];
+  let curStreak = 0;
+  let longestStreakDays = 0;
+  for (let i = 0; i < stats.heatmapMatrix.length; i++) {
+    const val = stats.heatmapMatrix[i];
+    if (typeof val === 'number') {
+      dayTotals[i % 7] += val;
+      if (val > 0) {
+        curStreak++;
+        if (curStreak > longestStreakDays) {
+          longestStreakDays = curStreak;
+        }
+      } else {
+        curStreak = 0;
+      }
+    }
+  }
+
+  let bestDayIdx = 0;
+  let bestDayCount = -1;
+  for (let d = 0; d < 7; d++) {
+    if (dayTotals[d] > bestDayCount) {
+      bestDayCount = dayTotals[d];
+      bestDayIdx = d;
+    }
+  }
+
+  const hasGames = stats.totalGames > 0;
+  const bestDay = hasGames && bestDayCount > 0 ? DAY_NAMES[bestDayIdx] : '—';
+  const bestDayShort = hasGames && bestDayCount > 0 ? DAY_NAMES[bestDayIdx].slice(0, 3) : '—';
+
+  return {
+    bestMonth: hasGames && bestMonthCount > 0 ? MONTH_NAMES[bestMonthIdx] : '—',
+    bestMonthCount: Math.max(0, bestMonthCount),
+    bestDay,
+    bestDayShort,
+    bestDayCount: Math.max(0, bestDayCount),
+    longestStreakDays: hasGames ? longestStreakDays : 0,
+  };
+}
+
 export function getBentoCopyConfig(stats: ChessWrappedStats, mode: CopyMode): BentoCopyConfig {
   if (mode === 'clean') {
     const winTileFooter =
