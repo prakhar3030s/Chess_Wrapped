@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
 import { replaySanToBoardState } from '../../engine/miniBoard.js';
 import type { PlayerColor } from '../../types/index.js';
+import { isSafeHttpUrl } from '../../utils/urlSafety.js';
+import { ExternalLinkIcon } from '../Icons.js';
 import { MiniBoard } from '../MiniBoard.js';
 import type { SlideProps } from './Slide1Identity.js';
 
@@ -21,11 +23,11 @@ export function Slide5HighsLows({ stats }: SlideProps) {
     };
   }, [fastestCollapse]);
 
-  const hasValidCollapseUrl = Boolean(fastestCollapse?.url && fastestCollapse.url !== '#');
+  const hasValidCollapseUrl = isSafeHttpUrl(fastestCollapse?.url);
 
   return (
     <div data-testid="slide-5" className="animate-slide-in space-y-5">
-      <span className="font-mono text-xs font-bold uppercase tracking-widest text-cobalt">
+      <span className="font-mono text-xs font-bold uppercase tracking-widest text-indigo-400">
         05 // HIGHS &amp; LOWS
       </span>
 
@@ -64,7 +66,7 @@ export function Slide5HighsLows({ stats }: SlideProps) {
             <div className="space-y-2 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-xs uppercase text-flagred font-bold">
-                  FASTEST COLLAPSE ??
+                  FASTEST COLLAPSE
                 </span>
                 {fastestCollapse.moves < 15 && (
                   <span
@@ -91,9 +93,10 @@ export function Slide5HighsLows({ stats }: SlideProps) {
                     target="_blank"
                     rel="noopener noreferrer"
                     data-testid="inspect-crime-scene-link"
-                    className="inline-block px-4 py-2 bg-flagred text-pitch font-mono text-xs font-bold uppercase rounded-sm hover:opacity-90"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-flagred text-pitch font-mono text-xs font-bold uppercase rounded-sm hover:opacity-90"
                   >
-                    Inspect Crime Scene ↗
+                    <span>Inspect Crime Scene</span>
+                    <ExternalLinkIcon className="w-3.5 h-3.5" />
                   </a>
                 </div>
               )}

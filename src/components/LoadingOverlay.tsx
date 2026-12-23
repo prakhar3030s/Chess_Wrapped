@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { WorkerProgressPayload } from '../types/index.js';
 
 export interface LoadingOverlayProps {
@@ -25,6 +25,10 @@ export function LoadingOverlay({
   onCancel,
 }: LoadingOverlayProps) {
   const [elapsedMs, setElapsedMs] = useState(0);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
 
   useEffect(() => {
     if (!isOpen) {
@@ -44,6 +48,100 @@ export function LoadingOverlay({
     };
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+
+    const previousFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    const dialogEl = overlayRef.current;
+    const savedSiblings: Array<{
+      el: HTMLElement;
+      prevAriaHidden: string | null;
+      prevInert: boolean;
+    }> = [];
+
+    if (dialogEl?.parentElement) {
+      for (const child of Array.from(dialogEl.parentElement.children)) {
+        if (child !== dialogEl && child instanceof HTMLElement) {
+          const inertEl = child as HTMLElement & { inert?: boolean };
+          savedSiblings.push({
+            el: child,
+            prevAriaHidden: child.getAttribute('aria-hidden'),
+            prevInert: Boolean(inertEl.inert),
+          });
+          child.setAttribute('aria-hidden', 'true');
+          inertEl.inert = true;
+        }
+      }
+    }
+
+    if (cancelBtnRef.current) {
+      cancelBtnRef.current.focus();
+    } else {
+      dialogEl?.focus();
+    }
+
+    const getFocusable = (): HTMLElement[] => {
+      if (!dialogEl) return [];
+      const nodes = dialogEl.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      return Array.from(nodes);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCancelRef.current();
+        return;
+      }
+
+      if (e.key === 'Tab') {
+        const focusable = getFocusable();
+        if (focusable.length === 0) {
+          e.preventDefault();
+          dialogEl?.focus();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const active = document.activeElement;
+
+        if (e.shiftKey) {
+          if (active === first || !dialogEl?.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else {
+          if (active === last || !dialogEl?.contains(active)) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      for (const item of savedSiblings) {
+        if (item.prevAriaHidden === null) {
+          item.el.removeAttribute('aria-hidden');
+        } else {
+          item.el.setAttribute('aria-hidden', item.prevAriaHidden);
+        }
+        (item.el as HTMLElement & { inert?: boolean }).inert = item.prevInert;
+      }
+      if (previousFocus && previousFocus.isConnected) {
+        previousFocus.focus();
+      }
+    };
+  }, [isOpen]);
+
   if (!isOpen) {
     return null;
   }
@@ -55,17 +153,19 @@ export function LoadingOverlay({
 
   return (
     <div
+      ref={overlayRef}
+      tabIndex={-1}
       data-testid="loading-overlay"
       role="dialog"
       aria-modal="true"
       aria-labelledby="loader-dialog-title"
-      className="fixed inset-0 z-50 bg-pitch/95 backdrop-blur-md flex flex-col items-center justify-center p-6"
+      className="fixed inset-0 z-50 bg-pitch/95 backdrop-blur-md flex flex-col items-center justify-center p-6 focus:outline-none"
     >
       <div className="w-full max-w-md bg-neutral-950 border-2 border-limeclock shadow-[6px_6px_0px_#C8F92E] p-6 rounded-sm">
         <div className="flex items-center justify-between border-b-2 border-neutral-800 pb-3 mb-4">
           <span className="font-mono text-xs font-bold uppercase tracking-widest text-limeclock flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full bg-limeclock animate-ping inline-block" />
-            LIVE API ENGINE
+            FETCHING GAMES
           </span>
           <span
             data-testid="loader-clock"
@@ -81,13 +181,16 @@ export function LoadingOverlay({
         >
           FETCHING {year} ARCHIVES...
         </h2>
-        <p className="font-mono text-xs text-neutral-300 mb-5 min-h-[2.5rem]">{statusMessage}</p>
+        <p aria-live="polite" className="font-mono text-xs text-neutral-300 mb-5 min-h-[2.5rem]">
+          {statusMessage}
+        </p>
 
         <div
           role="progressbar"
           aria-valuenow={barPct}
           aria-valuemin={0}
           aria-valuemax={100}
+          aria-label="Archive fetch progress"
           className="w-full h-4 bg-neutral-900 border-2 border-neutral-700 rounded-sm overflow-hidden mb-3"
         >
           <div
@@ -102,10 +205,11 @@ export function LoadingOverlay({
         </div>
 
         <button
+          ref={cancelBtnRef}
           type="button"
           data-testid="loader-cancel-btn"
           onClick={onCancel}
-          className="w-full py-2.5 px-4 bg-neutral-900 border-2 border-neutral-700 hover:border-flagred hover:text-flagred text-neutral-300 font-mono text-xs font-bold uppercase tracking-wider rounded-sm transition-colors"
+          className="w-full py-2.5 px-4 bg-neutral-900 border-2 border-neutral-700 hover:border-flagred hover:text-flagred text-neutral-300 font-mono text-xs font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer"
         >
           Cancel
         </button>

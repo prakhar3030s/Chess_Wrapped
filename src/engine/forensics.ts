@@ -1,3 +1,9 @@
+import {
+  MIDNIGHT_END_HOUR,
+  MIDNIGHT_START_HOUR,
+  ONE_MORE_GAME_WINDOW_MS,
+  TILT_WINDOW_MS,
+} from '../config/constants.js';
 import type {
   ChessWrappedStats,
   ColorSplitStat,
@@ -15,18 +21,18 @@ import type {
   TimeBankRegretRecord,
   TimeClass,
   TimeClassLabel,
-} from '../types';
+} from '../types/index.js';
 import {
   formatLocalDateStr,
   getLocalDateParts,
   resolveTimeZone,
   type LocalDateParts,
-} from '../utils/timezone';
-import { classifyArchetype } from './archetypes';
-import { buildCalendarHeatmapFromParts } from './heatmap';
-import { GAMBIT_OPENING_FAMILIES } from './openingNormalizer';
-import { extractOpponentRecords } from './rivalry';
-import { aggregateViralCounters } from './sanAnalyzer';
+} from '../utils/timezone.js';
+import { classifyArchetype } from './archetypes.js';
+import { buildCalendarHeatmapFromParts } from './heatmap.js';
+import { GAMBIT_OPENING_FAMILIES } from './openingNormalizer.js';
+import { extractOpponentRecords } from './rivalry.js';
+import { aggregateViralCounters } from './sanAnalyzer.js';
 
 export interface ComputeWrappedStatsInput {
   chessComHandle?: string;
@@ -51,9 +57,6 @@ const PLATFORM_PRIORITY: Record<Platform, number> = {
   chesscom: 2,
   lichess: 1,
 };
-
-const TILT_WINDOW_MS = 45 * 60 * 1000;
-const ONE_MORE_GAME_WINDOW_MS = 60 * 1000;
 
 function capitalizeTimeClass(tc: TimeClass): TimeClassLabel {
   switch (tc) {
@@ -241,7 +244,57 @@ function createEmptyColorSplit(): ColorSplitStat {
   };
 }
 
+export interface WrappedStatsWithOpponents {
+  stats: ChessWrappedStats;
+  opponents: OpponentRecord[];
+}
+
+function computeLargestRemainderSplit(
+  counts: Record<TimeClass, number>,
+  total: number,
+): Record<TimeClass, number> {
+  if (total <= 0) {
+    return { bullet: 0, blitz: 0, rapid: 0, daily: 0 };
+  }
+
+  const keys: readonly TimeClass[] = ['bullet', 'blitz', 'rapid', 'daily'];
+  const entries = keys.map((key, index) => {
+    const exact = (counts[key] / total) * 100;
+    const floorVal = Math.floor(exact);
+    return {
+      key,
+      index,
+      floorVal,
+      remainder: exact - floorVal,
+      count: counts[key],
+    };
+  });
+
+  const remaining = Math.max(0, 100 - entries.reduce((sum, e) => sum + e.floorVal, 0));
+  const byRemainder = [...entries].sort((a, b) => {
+    if (b.remainder !== a.remainder) return b.remainder - a.remainder;
+    if (b.count !== a.count) return b.count - a.count;
+    return a.index - b.index;
+  });
+
+  for (let i = 0; i < remaining; i++) {
+    byRemainder[i % byRemainder.length].floorVal += 1;
+  }
+
+  const result: Record<TimeClass, number> = { bullet: 0, blitz: 0, rapid: 0, daily: 0 };
+  for (const entry of entries) {
+    result[entry.key] = entry.floorVal;
+  }
+  return result;
+}
+
 export function computeWrappedStats(input: ComputeWrappedStatsInput): ChessWrappedStats {
+  return computeWrappedStatsWithOpponents(input).stats;
+}
+
+export function computeWrappedStatsWithOpponents(
+  input: ComputeWrappedStatsInput,
+): WrappedStatsWithOpponents {
   const resolvedTz = resolveTimeZone(input.timeZone);
   const chessComHandle = (input.chessComHandle ?? '').trim();
   const lichessHandle = (input.lichessHandle ?? '').trim();
@@ -291,85 +344,88 @@ export function computeWrappedStats(input: ComputeWrappedStatsInput): ChessWrapp
     };
     const emptyViral = aggregateViralCounters([]);
     return {
-      isLegend: Boolean(input.isLegend),
-      year: input.year,
-      timeZone: resolvedTz,
-      displayName,
-      chessComHandle,
-      lichessHandle,
-      avatarUrl: input.avatarUrl,
-      monogram,
-      totalGames: 0,
-      chessComGames: 0,
-      lichessGames: 0,
-      truncated: Boolean(input.truncated),
-      truncationLimit: input.truncationLimit,
-      wins: 0,
-      draws: 0,
-      losses: 0,
-      winRate: 0,
-      peakRating: 0,
-      peakFormat: 'Blitz',
-      peakPlatform: 'chesscom',
-      peakRatingUrl: '',
-      primaryPlatformSpeed: 'chesscom:blitz',
-      eloDelta: 0,
-      platformSpeedStats: {},
-      totalMoves: 0,
-      avgMoves: 0,
-      pawnKm: 0,
-      timeSplit: emptyTimeSplit,
-      hoursPlayed: 0,
-      monthlyCounts: heatmap.monthlyCounts,
-      heatmapStartDow: heatmap.heatmapStartDow,
-      heatmapColumns: heatmap.heatmapColumns,
-      heatmapDays: heatmap.heatmapDays,
-      heatmapMatrix: heatmap.heatmapMatrix,
-      openings: [],
-      openingThresholdUsed: 1,
-      mostLethal: null,
-      cursedHabit: null,
-      whiteStats: createEmptyColorSplit(),
-      blackStats: createEmptyColorSplit(),
-      giantKiller: null,
-      fastestCollapse: null,
-      dayGames: 0,
-      dayWinRate: null,
-      midnightGames: 0,
-      midnightWinRate: null,
-      midnightStatus: 'no_midnight_games',
-      midnightStatusLabel: '0 games after midnight',
-      weekendPct: 0,
-      bestHeater: null,
-      worstTilt: emptyWorstTilt,
-      oneMoreGamePct: 0,
-      oneMoreGameCount: 0,
-      flagWins: 0,
-      flagPct: 0,
-      closestFlagEscape: null,
-      biggestTimeBankRegret: null,
-      openingPaceSec: null,
-      endgamePaceSec: null,
-      nemesis: null,
-      favoriteVictim: null,
-      viralCounters: emptyViral,
-      archetype: classifyArchetype({
+      opponents: [],
+      stats: {
+        isLegend: Boolean(input.isLegend),
+        year: input.year,
+        timeZone: resolvedTz,
+        displayName,
+        chessComHandle,
+        lichessHandle,
+        avatarUrl: input.avatarUrl,
+        monogram,
         totalGames: 0,
+        chessComGames: 0,
+        lichessGames: 0,
+        truncated: Boolean(input.truncated),
+        truncationLimit: input.truncationLimit,
+        wins: 0,
+        draws: 0,
+        losses: 0,
         winRate: 0,
+        peakRating: 0,
+        peakFormat: 'Blitz',
+        peakPlatform: 'chesscom',
+        peakRatingUrl: '',
+        primaryPlatformSpeed: 'chesscom:blitz',
+        eloDelta: 0,
+        platformSpeedStats: {},
+        totalMoves: 0,
         avgMoves: 0,
+        pawnKm: 0,
         timeSplit: emptyTimeSplit,
+        hoursPlayed: 0,
+        monthlyCounts: heatmap.monthlyCounts,
+        heatmapStartDow: heatmap.heatmapStartDow,
+        heatmapColumns: heatmap.heatmapColumns,
+        heatmapDays: heatmap.heatmapDays,
+        heatmapMatrix: heatmap.heatmapMatrix,
+        openings: [],
+        openingThresholdUsed: 1,
+        mostLethal: null,
+        cursedHabit: null,
+        whiteStats: createEmptyColorSplit(),
+        blackStats: createEmptyColorSplit(),
+        giantKiller: null,
+        fastestCollapse: null,
+        dayGames: 0,
         dayWinRate: null,
         midnightGames: 0,
         midnightWinRate: null,
+        midnightStatus: 'no_midnight_games',
+        midnightStatusLabel: '0 games after midnight',
+        weekendPct: 0,
+        bestHeater: null,
         worstTilt: emptyWorstTilt,
         oneMoreGamePct: 0,
+        oneMoreGameCount: 0,
         flagWins: 0,
         flagPct: 0,
-        gambitShare: 0,
-        top2Share: 0,
-        giantKiller: null,
-        weekendPct: 0,
-      }),
+        closestFlagEscape: null,
+        biggestTimeBankRegret: null,
+        openingPaceSec: null,
+        endgamePaceSec: null,
+        nemesis: null,
+        favoriteVictim: null,
+        viralCounters: emptyViral,
+        archetype: classifyArchetype({
+          totalGames: 0,
+          winRate: 0,
+          avgMoves: 0,
+          timeSplit: emptyTimeSplit,
+          dayWinRate: null,
+          midnightGames: 0,
+          midnightWinRate: null,
+          worstTilt: emptyWorstTilt,
+          oneMoreGamePct: 0,
+          flagWins: 0,
+          flagPct: 0,
+          gambitShare: 0,
+          top2Share: 0,
+          giantKiller: null,
+          weekendPct: 0,
+        }),
+      },
     };
   }
 
@@ -592,7 +648,7 @@ export function computeWrappedStats(input: ComputeWrappedStatsInput): ChessWrapp
     if (localParts.hour >= 8 && localParts.hour < 22) {
       dayGames++;
       if (g.outcome === 'win') dayWins++;
-    } else if (localParts.hour >= 0 && localParts.hour < 5) {
+    } else if (localParts.hour >= MIDNIGHT_START_HOUR && localParts.hour < MIDNIGHT_END_HOUR) {
       midnightGames++;
       if (g.outcome === 'win') midnightWins++;
     }
@@ -758,11 +814,18 @@ export function computeWrappedStats(input: ComputeWrappedStatsInput): ChessWrapp
       }
     }
 
-    // One More Game Index (< 60s re-queue after a loss)
+    // One More Game Index (< 60s re-queue after a loss), only when next game has an explicit start time
     if (g.outcome === 'loss' && i + 1 < totalGames) {
-      const gapMs = yearGames[i + 1].startTimestamp - g.timestamp;
-      if (gapMs >= 0 && gapMs < ONE_MORE_GAME_WINDOW_MS) {
-        oneMoreGameCount++;
+      const nextGame = yearGames[i + 1];
+      const hasDistinctStartTime =
+        Number.isFinite(nextGame.startTimestamp) &&
+        nextGame.startTimestamp > 0 &&
+        nextGame.startTimestamp < nextGame.timestamp;
+      if (hasDistinctStartTime) {
+        const gapMs = nextGame.startTimestamp - g.timestamp;
+        if (gapMs >= 0 && gapMs < ONE_MORE_GAME_WINDOW_MS) {
+          oneMoreGameCount++;
+        }
       }
     }
 
@@ -839,23 +902,20 @@ export function computeWrappedStats(input: ComputeWrappedStatsInput): ChessWrapp
     peakRatingUrl = '';
   }
 
-  const timeSplit: Record<TimeClass, number> = {
-    bullet: Math.round((timeCounts.bullet / totalGames) * 100),
-    blitz: Math.round((timeCounts.blitz / totalGames) * 100),
-    rapid: Math.round((timeCounts.rapid / totalGames) * 100),
-    daily: Math.round((timeCounts.daily / totalGames) * 100),
-  };
+  const timeSplit = computeLargestRemainderSplit(timeCounts, totalGames);
 
-  const hoursPlayed = Math.max(
-    1,
-    Math.round(
-      (timeCounts.bullet * 2.2 +
-        timeCounts.blitz * 6.5 +
-        timeCounts.rapid * 16 +
-        timeCounts.daily * 12) /
-        60,
-    ),
-  );
+  const totalMinutes =
+    timeCounts.bullet * 2.2 +
+    timeCounts.blitz * 6.5 +
+    timeCounts.rapid * 16 +
+    timeCounts.daily * 12;
+  const rawHours = totalMinutes / 60;
+  const hoursPlayed =
+    totalGames === 0
+      ? 0
+      : totalMinutes >= 60
+        ? Math.round(rawHours)
+        : Math.max(0.1, Number(rawHours.toFixed(1)));
 
   const winRate = Number(((wins / totalGames) * 100).toFixed(1));
   const avgMoves = Math.round(totalMoves / totalGames);
@@ -883,7 +943,10 @@ export function computeWrappedStats(input: ComputeWrappedStatsInput): ChessWrapp
   const openings = allOpenings.slice(0, 5);
   const { threshold: openingThresholdUsed, pool: openingPool } = selectOpeningPool(allOpenings, 2);
   const mostLethal = pickBestOpening(openingPool);
-  const cursedHabit = pickWorstOpening(openingPool);
+  const cursedPool = openingPool.filter(
+    (o) => (!mostLethal || o.name !== mostLethal.name) && o.winRate < 50,
+  );
+  const cursedHabit = pickWorstOpening(cursedPool);
 
   const whiteAllOpenings = finalizeOpenings(whiteOpeningMap, whiteGames);
   const blackAllOpenings = finalizeOpenings(blackOpeningMap, blackGames);
@@ -976,69 +1039,72 @@ export function computeWrappedStats(input: ComputeWrappedStatsInput): ChessWrapp
   });
 
   return {
-    isLegend: Boolean(input.isLegend),
-    year: input.year,
-    timeZone: resolvedTz,
-    displayName,
-    chessComHandle,
-    lichessHandle,
-    avatarUrl: input.avatarUrl,
-    monogram,
-    totalGames,
-    chessComGames,
-    lichessGames,
-    truncated: Boolean(input.truncated),
-    truncationLimit: input.truncationLimit,
-    wins,
-    draws,
-    losses,
-    winRate,
-    peakRating,
-    peakFormat,
-    peakPlatform,
-    peakRatingUrl,
-    primaryPlatformSpeed,
-    eloDelta,
-    platformSpeedStats,
-    totalMoves,
-    avgMoves,
-    pawnKm,
-    timeSplit,
-    hoursPlayed,
-    monthlyCounts: heatmap.monthlyCounts,
-    heatmapStartDow: heatmap.heatmapStartDow,
-    heatmapColumns: heatmap.heatmapColumns,
-    heatmapDays: heatmap.heatmapDays,
-    heatmapMatrix: heatmap.heatmapMatrix,
-    openings,
-    openingThresholdUsed,
-    mostLethal,
-    cursedHabit,
-    whiteStats,
-    blackStats,
-    giantKiller,
-    fastestCollapse,
-    dayGames,
-    dayWinRate,
-    midnightGames,
-    midnightWinRate,
-    midnightStatus,
-    midnightStatusLabel,
-    weekendPct,
-    bestHeater,
-    worstTilt,
-    oneMoreGamePct,
-    oneMoreGameCount,
-    flagWins,
-    flagPct,
-    closestFlagEscape,
-    biggestTimeBankRegret,
-    openingPaceSec,
-    endgamePaceSec,
-    nemesis,
-    favoriteVictim,
-    viralCounters,
-    archetype,
-    topSignatureOpeningMoves: openings[0]?.sanMoves,
+    opponents,
+    stats: {
+      isLegend: Boolean(input.isLegend),
+      year: input.year,
+      timeZone: resolvedTz,
+      displayName,
+      chessComHandle,
+      lichessHandle,
+      avatarUrl: input.avatarUrl,
+      monogram,
+      totalGames,
+      chessComGames,
+      lichessGames,
+      truncated: Boolean(input.truncated),
+      truncationLimit: input.truncationLimit,
+      wins,
+      draws,
+      losses,
+      winRate,
+      peakRating,
+      peakFormat,
+      peakPlatform,
+      peakRatingUrl,
+      primaryPlatformSpeed,
+      eloDelta,
+      platformSpeedStats,
+      totalMoves,
+      avgMoves,
+      pawnKm,
+      timeSplit,
+      hoursPlayed,
+      monthlyCounts: heatmap.monthlyCounts,
+      heatmapStartDow: heatmap.heatmapStartDow,
+      heatmapColumns: heatmap.heatmapColumns,
+      heatmapDays: heatmap.heatmapDays,
+      heatmapMatrix: heatmap.heatmapMatrix,
+      openings,
+      openingThresholdUsed,
+      mostLethal,
+      cursedHabit,
+      whiteStats,
+      blackStats,
+      giantKiller,
+      fastestCollapse,
+      dayGames,
+      dayWinRate,
+      midnightGames,
+      midnightWinRate,
+      midnightStatus,
+      midnightStatusLabel,
+      weekendPct,
+      bestHeater,
+      worstTilt,
+      oneMoreGamePct,
+      oneMoreGameCount,
+      flagWins,
+      flagPct,
+      closestFlagEscape,
+      biggestTimeBankRegret,
+      openingPaceSec,
+      endgamePaceSec,
+      nemesis,
+      favoriteVictim,
+      viralCounters,
+      archetype,
+      topSignatureOpeningMoves: openings[0]?.sanMoves,
+    },
   };
 }

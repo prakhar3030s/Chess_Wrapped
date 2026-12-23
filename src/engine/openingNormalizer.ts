@@ -66,7 +66,13 @@ function extractNameFromEcoUrl(ecoUrl?: string): string {
   if (!slug) {
     return '';
   }
-  return decodeURIComponent(slug).replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
+  let decoded = slug;
+  try {
+    decoded = decodeURIComponent(slug);
+  } catch {
+    // Preserve raw slug if ecoUrl contains malformed percent-encoding
+  }
+  return decoded.replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 function normalizeEcoCodeFallback(ecoCode?: string): string | null {

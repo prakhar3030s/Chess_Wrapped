@@ -1,9 +1,13 @@
+import { EDGE_CACHE_TTL_SECONDS } from '../config/constants.js';
+import { getDefaultSeasonYear } from '../config/season.js';
+import { CHESS_WRAPPED_USER_AGENT } from '../config/site.js';
+import { compactOpponentsForCache, compactStatsForCache } from '../data/cacheCompaction.js';
 import type { ChessWrappedStats, OpponentRecord } from '../types/index.js';
 import { resolveTimeZone } from '../utils/timezone.js';
+import { logApiEvent } from './logger.js';
 
-export const EDGE_CACHE_TTL_SECONDS = 24 * 60 * 60;
 export const EDGE_CACHE_VERSION = 1;
-export const CHESS_WRAPPED_USER_AGENT = 'ChessWrapped/2026 (+https://chesswrapped.com)';
+export { CHESS_WRAPPED_USER_AGENT, EDGE_CACHE_TTL_SECONDS };
 
 export interface EdgeCachedWrappedPayload {
   version: typeof EDGE_CACHE_VERSION;
@@ -22,7 +26,7 @@ export interface EdgeCacheStore {
 export interface EdgeCacheKeyParams {
   chessCom?: string;
   lichess?: string;
-  year: number;
+  year?: number;
   timeZone: string;
 }
 
@@ -34,23 +38,91 @@ export function buildEdgeWrappedCacheKey(params: EdgeCacheKeyParams): string {
   const cc = normalizeHandle(params.chessCom);
   const li = normalizeHandle(params.lichess);
   const tz = resolveTimeZone(params.timeZone);
+  const year = params.year ?? getDefaultSeasonYear();
   return [
-    `cw:edge:v${EDGE_CACHE_VERSION}:${params.year}`,
+    `cw:edge:v${EDGE_CACHE_VERSION}:${year}`,
     `cc=${encodeURIComponent(cc)}`,
     `li=${encodeURIComponent(li)}`,
     `tz=${encodeURIComponent(tz)}`,
   ].join('|');
 }
 
+function compactEdgePayload(payload: EdgeCachedWrappedPayload): EdgeCachedWrappedPayload {
+  return {
+    ...payload,
+    stats: compactStatsForCache(payload.stats),
+    opponents: compactOpponentsForCache(payload.opponents),
+  };
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isNonNegFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+function isValidWrappedStats(value: unknown): value is ChessWrappedStats {
+  if (!isPlainObject(value)) return false;
+
+  if (
+    typeof value.year !== 'number' ||
+    !Number.isInteger(value.year) ||
+    !isNonNegFiniteNumber(value.totalGames) ||
+    !isNonNegFiniteNumber(value.wins) ||
+    !isNonNegFiniteNumber(value.draws) ||
+    !isNonNegFiniteNumber(value.losses) ||
+    !isNonNegFiniteNumber(value.peakRating) ||
+    typeof value.displayName !== 'string' ||
+    typeof value.timeZone !== 'string'
+  ) {
+    return false;
+  }
+
+  if (
+    !isPlainObject(value.timeSplit) ||
+    !isNonNegFiniteNumber(value.timeSplit.bullet) ||
+    !isNonNegFiniteNumber(value.timeSplit.blitz) ||
+    !isNonNegFiniteNumber(value.timeSplit.rapid) ||
+    !isNonNegFiniteNumber(value.timeSplit.daily)
+  ) {
+    return false;
+  }
+
+  if (!isPlainObject(value.platformSpeedStats)) {
+    return false;
+  }
+
+  if (
+    !Array.isArray(value.openings) ||
+    !Array.isArray(value.heatmapDays) ||
+    !Array.isArray(value.monthlyCounts)
+  ) {
+    return false;
+  }
+
+  if (
+    !isPlainObject(value.archetype) ||
+    typeof value.archetype.id !== 'string' ||
+    typeof value.archetype.name !== 'string' ||
+    typeof value.archetype.roast !== 'string'
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
 function isValidPayload(value: unknown): value is EdgeCachedWrappedPayload {
-  if (!value || typeof value !== 'object') return false;
+  if (!isPlainObject(value)) return false;
   const candidate = value as Partial<EdgeCachedWrappedPayload>;
   return (
     candidate.version === EDGE_CACHE_VERSION &&
     typeof candidate.savedAt === 'number' &&
+    Number.isFinite(candidate.savedAt) &&
     typeof candidate.cacheKey === 'string' &&
-    Boolean(candidate.stats) &&
-    typeof candidate.stats === 'object' &&
+    isValidWrappedStats(candidate.stats) &&
     Array.isArray(candidate.opponents)
   );
 }
@@ -95,11 +167,18 @@ export function createMemoryCacheStore(options?: {
         }
       }
       store.set(key, {
-        value,
+        value: compactEdgePayload(value),
         expiresAtMs: nowFn() + ttlSeconds * 1000,
       });
     },
   };
+}
+
+function createTimeoutSignal(timeoutMs: number): AbortSignal | undefined {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return AbortSignal.timeout(timeoutMs);
+  }
+  return undefined;
 }
 
 export function createUpstashCacheStore(
@@ -115,7 +194,10 @@ export function createUpstashCacheStore(
   return {
     async get(key: string): Promise<EdgeCachedWrappedPayload | null> {
       try {
-        const res = await fetchFn(`${baseUrl}/get/${encodeURIComponent(key)}`, { headers });
+        const res = await fetchFn(`${baseUrl}/get/${encodeURIComponent(key)}`, {
+          headers,
+          signal: createTimeoutSignal(3000),
+        });
         if (!res.ok) return null;
         const json = (await res.json()) as { result?: string | null };
         if (typeof json.result !== 'string' || !json.result) return null;
@@ -132,21 +214,34 @@ export function createUpstashCacheStore(
       ttlSeconds = EDGE_CACHE_TTL_SECONDS,
     ): Promise<void> {
       try {
-        const serialized = JSON.stringify(value);
+        const serialized = JSON.stringify(compactEdgePayload(value));
         const ttl = Math.max(1, Math.floor(ttlSeconds));
-        await fetchFn(`${baseUrl}/set/${encodeURIComponent(key)}`, {
+        const res = await fetchFn(`${baseUrl}`, {
           method: 'POST',
           headers: {
             ...headers,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({
-            value: serialized,
-            ex: ttl,
-          }),
+          body: JSON.stringify(['SET', key, serialized, 'EX', String(ttl)]),
+          signal: createTimeoutSignal(3000),
         });
-      } catch {
-        // Cache writes are best-effort so API responses never fail on Redis hiccups
+        if (!res.ok) {
+          logApiEvent({
+            level: 'error',
+            route: 'cacheStore',
+            event: 'upstash_cache_set_failed',
+            status: res.status,
+            key,
+          });
+        }
+      } catch (err: unknown) {
+        logApiEvent({
+          level: 'error',
+          route: 'cacheStore',
+          event: 'upstash_cache_set_error',
+          key,
+          error: err instanceof Error ? err.message : 'Unknown cache write error',
+        });
       }
     },
   };
@@ -176,7 +271,7 @@ export function createCloudflareKvStore(kv: CloudflareKvNamespaceLike): EdgeCach
       ttlSeconds = EDGE_CACHE_TTL_SECONDS,
     ): Promise<void> {
       try {
-        await kv.put(key, JSON.stringify(value), {
+        await kv.put(key, JSON.stringify(compactEdgePayload(value)), {
           expirationTtl: Math.max(60, Math.floor(ttlSeconds)),
         });
       } catch {

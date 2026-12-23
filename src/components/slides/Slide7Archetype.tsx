@@ -1,4 +1,5 @@
 import type { ChessWrappedStats } from '../../types/index.js';
+import { FitText } from '../FitText.js';
 
 export interface Slide7ArchetypeProps {
   stats: ChessWrappedStats;
@@ -7,17 +8,22 @@ export interface Slide7ArchetypeProps {
 
 export function Slide7Archetype({ stats, onUnveilBento }: Slide7ArchetypeProps) {
   return (
-    <div data-testid="slide-7" className="animate-slide-in text-center space-y-6 py-4">
+    <div data-testid="slide-7" className="animate-slide-in text-center space-y-6 py-4 min-w-0">
       <div className="font-mono text-xs font-bold uppercase tracking-[0.25em] text-limeclock">
         07 // YOUR {stats.year} CHESS CLASS
       </div>
 
-      <h2
-        data-testid="archetype-name"
+      <FitText
+        as="h2"
+        testId="archetype-name"
         className="font-serif italic text-5xl sm:text-7xl text-ivory leading-tight"
+        align="center"
+        minFontSizePx={24}
+        maxFontSizePx={72}
+        italicPadPx={10}
       >
         {stats.archetype.name}
-      </h2>
+      </FitText>
 
       <p
         data-testid="archetype-roast"

@@ -5,6 +5,17 @@ export const REQUIRED_FONT_FAMILIES = [
   'Instrument Serif',
 ] as const;
 
+export const REQUIRED_FONT_SPECS = [
+  '700 16px "Syne"',
+  '800 16px "Syne"',
+  '500 16px "Space Grotesk"',
+  '700 16px "Space Grotesk"',
+  '500 16px "JetBrains Mono"',
+  '700 16px "JetBrains Mono"',
+  '400 16px "Instrument Serif"',
+  'italic 400 16px "Instrument Serif"',
+] as const;
+
 export interface FontsReadinessResult {
   ready: boolean;
   loadedFamilies: string[];
@@ -42,8 +53,24 @@ export async function waitForFontsReady(timeoutMs = 3000): Promise<FontsReadines
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
   try {
+    const loadAndAwaitReady = async (): Promise<boolean> => {
+      if (typeof fontSet.load === 'function') {
+        await Promise.allSettled(
+          REQUIRED_FONT_SPECS.map((spec) => {
+            try {
+              return Promise.resolve(fontSet.load(spec));
+            } catch (err) {
+              return Promise.reject(err);
+            }
+          }),
+        );
+      }
+      await fontSet.ready;
+      return false;
+    };
+
     const timedOut = await Promise.race<boolean>([
-      fontSet.ready.then(() => false),
+      loadAndAwaitReady(),
       new Promise<boolean>((resolve) => {
         timeoutId = setTimeout(() => resolve(true), Math.max(0, timeoutMs));
       }),

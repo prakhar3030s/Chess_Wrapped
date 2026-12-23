@@ -1,11 +1,16 @@
-import type { ChessWrappedStats, LegendId, LegendSnapshotEntry, OpponentRecord } from '../types';
-import { LEGENDS_SNAPSHOT } from './legendsSnapshot';
+import type {
+  ChessWrappedStats,
+  LegendId,
+  LegendSnapshotEntry,
+  OpponentRecord,
+} from '../types/index.js';
+import { LEGENDS_SNAPSHOT } from './legendsSnapshot.js';
 
 export interface SampleLegendEntry {
   id: LegendId;
   tagline: string;
   avatarAsset: string;
-  source: 'live' | 'verified_snapshot';
+  source: 'live' | 'demo_snapshot';
   verifiedAt: string;
   handlesVerified: {
     chessCom: string;
@@ -13,6 +18,10 @@ export interface SampleLegendEntry {
   };
   stats: ChessWrappedStats;
   opponents: OpponentRecord[];
+}
+
+export function isDemoStats(stats: Pick<ChessWrappedStats, 'isLegend' | 'dataSource'>): boolean {
+  return Boolean(stats.isLegend && stats.dataSource !== 'live');
 }
 
 function toSampleLegendEntry(entry: LegendSnapshotEntry): SampleLegendEntry {
@@ -23,7 +32,10 @@ function toSampleLegendEntry(entry: LegendSnapshotEntry): SampleLegendEntry {
     source: entry.source,
     verifiedAt: entry.verifiedAt,
     handlesVerified: entry.handlesVerified,
-    stats: entry.stats,
+    stats: {
+      ...entry.stats,
+      dataSource: entry.stats.dataSource ?? (entry.source === 'live' ? 'live' : 'demo_snapshot'),
+    },
     opponents: entry.opponents,
   };
 }

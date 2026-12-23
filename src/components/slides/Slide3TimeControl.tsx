@@ -1,4 +1,6 @@
 import type { TimeClass } from '../../types/index.js';
+import { FitText } from '../FitText.js';
+import { CrownIcon } from '../Icons.js';
 import type { SlideProps } from './Slide1Identity.js';
 
 const SPEED_META: ReadonlyArray<{
@@ -33,8 +35,8 @@ const SPEED_META: ReadonlyArray<{
     key: 'daily',
     label: 'DAILY',
     barClass: 'bg-cobalt text-ivory',
-    borderClass: 'border-cobalt',
-    textClass: 'text-cobalt',
+    borderClass: 'border-indigo-400',
+    textClass: 'text-indigo-400',
   },
 ];
 
@@ -48,17 +50,22 @@ export function Slide3TimeControl({ stats }: SlideProps) {
 
   return (
     <div data-testid="slide-3" className="animate-slide-in space-y-6">
-      <span className="font-mono text-xs font-bold uppercase tracking-widest text-cobalt">
+      <span className="font-mono text-xs font-bold uppercase tracking-widest text-indigo-400">
         03 // TIME CONTROL &amp; LIFE CLOCK
       </span>
 
-      <div className="flex items-baseline gap-3 flex-wrap">
-        <span
-          data-testid="slide3-hours"
-          className="font-display font-extrabold text-5xl sm:text-7xl text-ivory leading-none"
-        >
-          {stats.hoursPlayed.toLocaleString()}
-        </span>
+      <div className="flex items-baseline gap-3 flex-wrap min-w-0">
+        <div className="min-w-0 max-w-full">
+          <FitText
+            as="span"
+            testId="slide3-hours"
+            className="font-display font-extrabold text-5xl sm:text-7xl text-ivory leading-none"
+            minFontSizePx={24}
+            maxFontSizePx={72}
+          >
+            {stats.hoursPlayed.toLocaleString('en-US')}
+          </FitText>
+        </div>
         <span className="font-mono text-sm sm:text-lg uppercase text-limeclock font-bold">
           EST. HOURS ON THE BOARD
         </span>
@@ -103,34 +110,51 @@ export function Slide3TimeControl({ stats }: SlideProps) {
       </div>
 
       {/* White vs Black Split Pill */}
-      <div data-testid="color-split-pill" className="grid grid-cols-2 gap-3 pt-1 font-mono text-xs">
+      <div
+        data-testid="color-split-pill"
+        className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 font-mono text-xs"
+      >
         <div
           data-testid="white-split-card"
-          className="p-3.5 bg-ivory text-pitch border-2 border-ivory rounded-sm flex items-center justify-between gap-2"
+          className="cq-tile p-3.5 bg-ivory text-pitch border-2 border-ivory rounded-sm flex items-center justify-between gap-2 overflow-hidden"
         >
-          <div>
-            <div className="text-[10px] font-bold uppercase opacity-75">♔ WHITE PIECES</div>
-            <div className="font-display font-extrabold text-xl mt-0.5">
-              {whiteStats.games > 0 ? `${whiteStats.winRate}% W` : '—'}
+          <div className="min-w-0 flex-1">
+            <div className="text-[10px] font-bold uppercase opacity-75 inline-flex items-center gap-1">
+              <CrownIcon className="w-3 h-3 shrink-0" />
+              <span>WHITE PIECES</span>
             </div>
+            <FitText
+              className="font-display font-extrabold text-xl mt-0.5"
+              minFontSizePx={13}
+              maxFontSizePx={20}
+            >
+              {whiteStats.games > 0 ? `${whiteStats.winRate}% W` : '—'}
+            </FitText>
           </div>
-          <div className="text-right text-[11px] font-bold">
-            {whiteStats.games.toLocaleString()} GM
+          <div className="text-right text-[11px] font-bold shrink-0">
+            {whiteStats.games.toLocaleString('en-US')} GAMES
           </div>
         </div>
 
         <div
           data-testid="black-split-card"
-          className="p-3.5 bg-neutral-900 text-ivory border-2 border-neutral-600 rounded-sm flex items-center justify-between gap-2"
+          className="cq-tile p-3.5 bg-neutral-900 text-ivory border-2 border-neutral-600 rounded-sm flex items-center justify-between gap-2 overflow-hidden"
         >
-          <div>
-            <div className="text-[10px] font-bold uppercase text-neutral-400">♚ BLACK PIECES</div>
-            <div className="font-display font-extrabold text-xl text-limeclock mt-0.5">
-              {blackStats.games > 0 ? `${blackStats.winRate}% W` : '—'}
+          <div className="min-w-0 flex-1">
+            <div className="text-[10px] font-bold uppercase text-neutral-400 inline-flex items-center gap-1">
+              <CrownIcon className="w-3 h-3 shrink-0" />
+              <span>BLACK PIECES</span>
             </div>
+            <FitText
+              className="font-display font-extrabold text-xl text-limeclock mt-0.5"
+              minFontSizePx={13}
+              maxFontSizePx={20}
+            >
+              {blackStats.games > 0 ? `${blackStats.winRate}% W` : '—'}
+            </FitText>
           </div>
-          <div className="text-right text-[11px] font-bold text-neutral-300">
-            {blackStats.games.toLocaleString()} GM
+          <div className="text-right text-[11px] font-bold text-neutral-300 shrink-0">
+            {blackStats.games.toLocaleString('en-US')} GAMES
           </div>
         </div>
       </div>

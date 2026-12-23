@@ -1,11 +1,16 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/App';
+import { BentoPreview } from '../src/components/BentoPreview';
+import { ErrorBoundary } from '../src/components/ErrorBoundary';
 import { LandingView } from '../src/components/LandingView';
+import { RivalryView } from '../src/components/RivalryView';
+import { StoryFlow } from '../src/components/StoryFlow';
 import { LEGENDS_SNAPSHOT } from '../src/data/legendsSnapshot';
 import { SAMPLE_LEGENDS } from '../src/data/sampleLegends';
+import { computeRivalryComparison } from '../src/engine/rivalry';
 import type { LegendsSnapshotFile } from '../src/types';
 import { sfx } from '../src/utils/sfx';
 
@@ -466,19 +471,28 @@ describe('Phase 4 Black-Box Acceptance Suite', () => {
     URL.revokeObjectURL = originalRevokeObjectURL;
   });
 
-  it('verifies committed legends.json, SVG avatars, < 100ms LandingView & Legend launch benchmarks, and Sample vs. Live refresh flow', async () => {
-    // 1. Committed static legends.json & SVG avatars on disk
-    expect(workspaceFileExists('public/data/legends.json')).toBe(true);
-    const legendsJson = JSON.parse(
-      readWorkspaceFile('public/data/legends.json'),
-    ) as LegendsSnapshotFile;
-    expect(legendsJson.version).toBe(1);
-    expect(legendsJson.seasonYear).toBe(2026);
-    expect(legendsJson.legends.map((l) => l.id)).toEqual(['hikaru', 'gotham', 'magnus', 'rosen']);
-    expect(legendsJson).toEqual(LEGENDS_SNAPSHOT);
+  it('verifies LEGENDS_SNAPSHOT, SVG avatars, < 100ms LandingView & Legend launch benchmarks, and Sample vs. Live refresh flow', async () => {
+    // 1. Single-source LEGENDS_SNAPSHOT (no duplicate public/data/legends.json) & SVG avatars on disk
+    expect(workspaceFileExists('public/data/legends.json')).toBe(false);
+    const legendsSnapshot: LegendsSnapshotFile = LEGENDS_SNAPSHOT;
+    expect(legendsSnapshot.version).toBe(1);
+    expect(legendsSnapshot.seasonYear).toBe(2026);
+    expect(legendsSnapshot.legends.map((l) => l.id)).toEqual([
+      'hikaru',
+      'gotham',
+      'magnus',
+      'rosen',
+    ]);
     expect(SAMPLE_LEGENDS.map((l) => l.id)).toEqual(['hikaru', 'gotham', 'magnus', 'rosen']);
 
+    const maxAllowedTimestamp = Date.UTC(2026, 11, 10);
+    expect(Date.parse(legendsSnapshot.generatedAt)).toBeLessThanOrEqual(maxAllowedTimestamp);
+
     for (const legend of SAMPLE_LEGENDS) {
+      expect(legend.source).toBe('demo_snapshot');
+      expect(legend.stats.dataSource).toBe('demo_snapshot');
+      expect(Date.parse(legend.verifiedAt)).toBeLessThanOrEqual(maxAllowedTimestamp);
+      expect(legend.stats.fastestCollapse?.url).toBe('#');
       expect(legend.stats.year).toBe(2026);
       expect(legend.stats.isLegend).toBe(true);
       const avatarPath = `public/avatars/${legend.id}.svg`;
@@ -529,18 +543,17 @@ describe('Phase 4 Black-Box Acceptance Suite', () => {
 
     render(createElement(App));
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(screen.getByTestId('legends-source-indicator')).toHaveTextContent(
-      'SAMPLE DATA (< 0.1S)',
-    );
+    expect(screen.getByTestId('legends-source-indicator')).toHaveTextContent('DEMO SNAPSHOT');
     for (const legend of SAMPLE_LEGENDS) {
       expect(screen.getByTestId(`legend-source-badge-${legend.id}`)).toHaveTextContent(
-        'SAMPLE • INSTANT DEMO',
+        'DEMO • ILLUSTRATIVE',
       );
     }
 
-    // Warm up StoryFlow & BentoPreview React trees once in jsdom before timing instant launches
+    // Warm up lazy StoryFlow & BentoPreview React trees once in jsdom before timing instant launches
     fireEvent.click(screen.getByTestId('legend-card-rosen'));
-    fireEvent.click(screen.getByTestId('skip-to-card-btn'));
+    fireEvent.click(await screen.findByTestId('skip-to-card-btn', undefined, { timeout: 5000 }));
+    await screen.findByTestId('bento-preview', undefined, { timeout: 5000 });
     fireEvent.click(screen.getByTestId('nav-home-btn'));
 
     // Instant launch into Slide 1 (< 100ms)
@@ -549,14 +562,23 @@ describe('Phase 4 Black-Box Acceptance Suite', () => {
     const slideElapsedMs = performance.now() - tSlideStart;
     expect(slideElapsedMs).toBeLessThan(100);
     expect(screen.getByTestId('slide-1')).toBeInTheDocument();
+    expect(screen.getByTestId('story-demo-banner')).toHaveTextContent(
+      'DEMO SNAPSHOT • ILLUSTRATIVE DATA',
+    );
     expect(screen.getByText('Hikaru Nakamura')).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
+
+    // Slide 5 on demo legend must NOT render "Inspect Crime Scene" link
+    fireEvent.click(screen.getByTestId('story-progress-4'));
+    expect(screen.getByTestId('slide-5')).toBeInTheDocument();
+    expect(screen.queryByTestId('inspect-crime-scene-link')).toBeNull();
 
     // Return home and instant synchronous launch into direct Bento Card (zero loading overlay or network fetch)
     fireEvent.click(screen.getByTestId('nav-home-btn'));
     fireEvent.click(screen.getByTestId('legend-bento-magnus'));
     expect(screen.queryByTestId('loading-overlay')).not.toBeInTheDocument();
     expect(screen.getByTestId('bento-preview')).toBeInTheDocument();
+    expect(screen.getByTestId('bento-demo-badge')).toHaveTextContent('DEMO SNAPSHOT');
     expect(screen.getByTestId('bento-summary-card')).toHaveTextContent(
       '@MagnusCarlsen • @DrNykterstein',
     );
@@ -574,11 +596,12 @@ describe('Phase 4 Black-Box Acceptance Suite', () => {
     expect(screen.getByTestId('app-toast')).toHaveTextContent(
       'Refreshed GothamChess live 2026 stats!',
     );
-    expect(screen.getByTestId('legend-card-gotham')).toHaveTextContent('2 GM');
+    expect(screen.getByTestId('legend-card-gotham')).toHaveTextContent('2 GAMES');
 
-    // Launch refreshed Legend into Slide 1 and verify live count persists
+    // Launch refreshed Legend into Slide 1 and verify live count persists without demo banner
     fireEvent.click(screen.getByTestId('legend-card-gotham'));
     expect(screen.getByTestId('slide-1')).toBeInTheDocument();
+    expect(screen.queryByTestId('story-demo-banner')).toBeNull();
     expect(screen.getByTestId('slide1-total-games')).toHaveTextContent('2');
   }, 15_000);
 
@@ -596,10 +619,14 @@ describe('Phase 4 Black-Box Acceptance Suite', () => {
     });
 
     fireEvent.click(screen.getByTestId('skip-to-card-btn'));
-    expect(screen.getByTestId('bento-preview')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('bento-preview', undefined, { timeout: 5000 }),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('compare-rivalry-btn'));
-    expect(screen.getByTestId('rivalry-view')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('rivalry-view', undefined, { timeout: 5000 }),
+    ).toBeInTheDocument();
     expect((screen.getByTestId('riv-p1-chesscom') as HTMLInputElement).value).toBe('SoloHero');
     expect(screen.getByTestId('nav-rivalry-btn')).toHaveAttribute('aria-current', 'page');
 
@@ -609,7 +636,9 @@ describe('Phase 4 Black-Box Acceptance Suite', () => {
     expect(screen.getByTestId('nav-solo-btn')).toHaveAttribute('aria-current', 'page');
 
     fireEvent.click(screen.getByTestId('nav-rivalry-btn'));
-    expect(screen.getByTestId('rivalry-view')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('rivalry-view', undefined, { timeout: 5000 }),
+    ).toBeInTheDocument();
     expect(screen.getByTestId('nav-rivalry-btn')).not.toHaveTextContent('Phase 4');
 
     // 3. Quick Demos: Hikaru vs GothamChess & Magnus vs Hikaru
@@ -641,8 +670,11 @@ describe('Phase 4 Black-Box Acceptance Suite', () => {
       'WHO FLAGS MORE OPPONENTS?',
     );
     expect(screen.getByTestId('rivalry-card-opening-clash')).toHaveTextContent('OPENING CLASH');
+    expect(screen.getByTestId('rivalry-h2h-banner')).toHaveTextContent(
+      'DEMO SNAPSHOT • ILLUSTRATIVE MATCHUP',
+    );
     expect(screen.getByTestId('rivalry-card-verdict')).toHaveTextContent(
-      'OFFICIAL RIVALRY VERDICT',
+      'DEMO RIVALRY VERDICT (ILLUSTRATIVE)',
     );
 
     fireEvent.click(screen.getByTestId('riv-swap-btn'));
@@ -676,6 +708,9 @@ describe('Phase 4 Black-Box Acceptance Suite', () => {
         'DIRECT 2026 HEAD-TO-HEAD DETECTED',
       );
     });
+    expect(screen.getByTestId('rivalry-card-verdict')).toHaveTextContent(
+      'OFFICIAL RIVALRY VERDICT',
+    );
     expect(screen.getByTestId('rivalry-h2h-banner')).toHaveTextContent('1 – 1 – 1');
     expect(screen.getByTestId('rivalry-format-split')).toHaveTextContent('1 – 0 – 0');
     expect(screen.getByTestId('rivalry-format-split')).toHaveTextContent('0 – 1 – 0');
@@ -726,7 +761,9 @@ describe('Phase 4 Black-Box Acceptance Suite', () => {
 
     render(createElement(App));
     fireEvent.click(screen.getByTestId('nav-rivalry-btn'));
-    fireEvent.click(screen.getByTestId('rivalry-demo-hikaru-gotham'));
+    fireEvent.click(
+      await screen.findByTestId('rivalry-demo-hikaru-gotham', undefined, { timeout: 5000 }),
+    );
     expect(screen.getByTestId('rivalry-results')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('rivalry-theme-btn-editorial'));
@@ -773,4 +810,191 @@ describe('Phase 4 Black-Box Acceptance Suite', () => {
     // Repo hygiene: TODO.md must not exist in workspace root
     expect(workspaceFileExists('TODO.md')).toBe(false);
   }, 15_000);
+
+  it('supports ?legend= deep-link hydration, popstate Back/Forward, NotFoundView, ErrorBoundary reset, truncation banners, partial warnings, and favicon/SEO assets', async () => {
+    // 1. Favicon / Manifest / SEO static assets exist on disk
+    for (const asset of [
+      'public/favicon.svg',
+      'public/favicon.ico',
+      'public/apple-touch-icon.png',
+      'public/manifest.webmanifest',
+      'public/robots.txt',
+      'public/sitemap.xml',
+    ]) {
+      expect(workspaceFileExists(asset), `${asset} must exist`).toBe(true);
+    }
+
+    // 2. ?legend=hikaru deep-link hydrates directly into StoryFlow without fetching, and popstate toggles views
+    window.history.pushState(null, '', '/?legend=hikaru&y=2026&theme=editorial');
+    render(createElement(App));
+    expect(await screen.findByTestId('slide-1', undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.getByText('Hikaru Nakamura')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('skip-to-card-btn'));
+    expect(
+      await screen.findByTestId('bento-preview', undefined, { timeout: 5000 }),
+    ).toHaveAttribute('data-theme', 'editorial');
+
+    act(() => {
+      window.history.replaceState(null, '', '/?legend=hikaru&y=2026&theme=editorial');
+      window.dispatchEvent(
+        new PopStateEvent('popstate', { state: { cwView: 'story', legendId: 'hikaru' } }),
+      );
+    });
+    expect(await screen.findByTestId('slide-1', undefined, { timeout: 5000 })).toBeInTheDocument();
+    cleanup();
+
+    // 3. Unknown pathname renders NotFoundView instead of soft-404 LandingView, and Return Home restores '/'
+    window.history.pushState(null, '', '/nonexistent-board-404');
+    render(createElement(App));
+    expect(
+      await screen.findByTestId('not-found-view', undefined, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('solo-lookup-form')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('not-found-home-btn'));
+    expect(screen.getByTestId('solo-lookup-form')).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/');
+    cleanup();
+
+    // 4. ErrorBoundary catches render crashes and clears cw_* localStorage keys on Clear Cache & Reload
+    localStorage.setItem('cw_summary_v1:test', '{"broken":true}');
+    localStorage.setItem('unrelated_key', 'keep-me');
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const onReset = vi.fn();
+
+    function CrashingChild(): null {
+      throw new Error('Synthetic render crash');
+    }
+
+    render(createElement(ErrorBoundary, { onReset }, createElement(CrashingChild)));
+    expect(screen.getByTestId('error-boundary-fallback')).toBeInTheDocument();
+    expect(screen.getByText('Synthetic render crash')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('error-boundary-reset-btn'));
+    expect(localStorage.getItem('cw_summary_v1:test')).toBeNull();
+    expect(localStorage.getItem('unrelated_key')).toBe('keep-me');
+    expect(onReset).toHaveBeenCalledTimes(1);
+    errSpy.mockRestore();
+    cleanup();
+
+    // 5. Truncation warning banner renders across StoryFlow, BentoPreview, and RivalryView when truncated=true
+    const truncatedStats = {
+      ...structuredClone(SAMPLE_LEGENDS[0].stats),
+      isLegend: false,
+      truncated: true,
+      truncationLimit: 10000,
+    };
+
+    render(
+      createElement(StoryFlow, {
+        stats: truncatedStats,
+        currentSlide: 0,
+        onSlideChange: vi.fn(),
+        onComplete: vi.fn(),
+      }),
+    );
+    expect(screen.getByTestId('truncation-warning-banner')).toHaveTextContent('10,000');
+    cleanup();
+
+    render(
+      createElement(BentoPreview, {
+        stats: truncatedStats,
+        themeId: 'neon',
+        onSelectTheme: vi.fn(),
+        onReplayStory: vi.fn(),
+        onBackHome: vi.fn(),
+      }),
+    );
+    expect(screen.getByTestId('truncation-warning-banner')).toHaveTextContent('10,000');
+    cleanup();
+
+    const comparison = computeRivalryComparison({
+      year: 2026,
+      p1: { stats: truncatedStats, opponents: [], source: 'live' },
+      p2: {
+        stats: { ...structuredClone(SAMPLE_LEGENDS[1].stats), isLegend: false },
+        opponents: [],
+        source: 'live',
+      },
+    });
+    render(
+      createElement(RivalryView, {
+        p1ChessCom: 'Hikaru',
+        p1Lichess: '',
+        p2ChessCom: 'GothamChess',
+        p2Lichess: '',
+        year: 2026,
+        themeId: 'neon',
+        comparison,
+        errorMessage: null,
+        isLoading: false,
+        onP1ChessComChange: vi.fn(),
+        onP1LichessChange: vi.fn(),
+        onP2ChessComChange: vi.fn(),
+        onP2LichessChange: vi.fn(),
+        onYearChange: vi.fn(),
+        onSelectTheme: vi.fn(),
+        onSwapPlayers: vi.fn(),
+        onSubmit: vi.fn(),
+        onLoadDemo: vi.fn(),
+      }),
+    );
+    expect(screen.getByTestId('truncation-warning-banner')).toHaveTextContent('10,000');
+    cleanup();
+
+    // 6. Partial-platform failure in dual-handle lookup surfaces amber warning toast
+    window.history.pushState(null, '', '/');
+    const partialFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url === 'https://api.chess.com/pub/player/solohero') {
+        return jsonResponse({
+          username: 'SoloHero',
+          name: 'Solo Hero',
+          url: 'https://www.chess.com/member/solohero',
+        });
+      }
+      if (url === 'https://api.chess.com/pub/player/solohero/games/archives') {
+        return jsonResponse({
+          archives: ['https://api.chess.com/pub/player/solohero/games/2026/05'],
+        });
+      }
+      if (url.endsWith('/solohero/games/2026/05')) {
+        return jsonResponse({
+          games: [
+            {
+              url: 'https://www.chess.com/game/live/4101',
+              end_time: Math.floor(Date.UTC(2026, 4, 15, 14, 0, 0) / 1000),
+              rated: true,
+              time_class: 'blitz',
+              rules: 'chess',
+              pgn: makePgn({
+                utcDate: '2026.05.15',
+                utcTime: '14:00:00',
+                timeControl: '180+0',
+                opening: 'Italian Game',
+              }),
+              white: { username: 'SoloHero', rating: 1920, result: 'win' },
+              black: { username: 'RivalTarget', rating: 1890, result: 'resigned' },
+            },
+          ],
+        });
+      }
+      if (url.startsWith('https://lichess.org/')) {
+        return new Response('Not Found', { status: 404 });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+    vi.stubGlobal('fetch', partialFetch);
+
+    render(createElement(App));
+    fireEvent.change(screen.getByTestId('input-chesscom'), { target: { value: 'SoloHero' } });
+    fireEvent.change(screen.getByTestId('input-lichess'), { target: { value: 'MissingLi' } });
+    fireEvent.submit(screen.getByTestId('solo-lookup-form'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('slide-1')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('app-toast')).toHaveTextContent(/showing Chess\.com results only/i);
+  });
 });

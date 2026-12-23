@@ -1,3 +1,5 @@
+import { ARCHIVE_CONCURRENCY, CHESSCOM_API_BASE, DEFAULT_MAX_GAMES } from '../config/constants.js';
+import { getDefaultSeasonYear } from '../config/season.js';
 import { normalizeOpening } from '../engine/openingNormalizer.js';
 import {
   countPgnMoves,
@@ -18,10 +20,7 @@ import {
   type WorkerProgressPayload,
 } from '../types/index.js';
 import { fetchWithRetry, isAbortError } from '../utils/retry.js';
-
-const CHESSCOM_API_BASE = 'https://api.chess.com/pub';
-const ARCHIVE_CONCURRENCY = 3;
-const DEFAULT_MAX_GAMES = 10_000;
+import { getLocalDateParts, resolveTimeZone } from '../utils/timezone.js';
 
 const DRAW_RESULTS = new Set([
   'agreed',
@@ -90,12 +89,39 @@ function extractArchiveLabel(archiveUrl: string): string {
   return match ? match[1] : archiveUrl;
 }
 
+function isAllowedArchiveUrl(rawUrl: string): boolean {
+  if (typeof rawUrl !== 'string' || !rawUrl.startsWith(`${CHESSCOM_API_BASE}/`)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.origin === 'https://api.chess.com' && parsed.pathname.startsWith('/pub/');
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeHttpsAvatarUrl(rawUrl?: string): string | undefined {
+  if (typeof rawUrl !== 'string') return undefined;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' ? parsed.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function selectYearBoundaryArchives(archives: string[], year: number): string[] {
   const yearPattern = new RegExp(`/${year}/\\d{2}$`);
   const prevBoundary = `/${year - 1}/12`;
   const nextBoundary = `/${year + 1}/01`;
 
   return archives.filter((rawUrl) => {
+    if (!isAllowedArchiveUrl(rawUrl)) {
+      return false;
+    }
     const cleanUrl = rawUrl.replace(/\/+$/, '');
     return (
       yearPattern.test(cleanUrl) ||
@@ -142,7 +168,7 @@ function parseChessComGame(
   const moves = countPgnMoves(pgn);
   const meResult = me?.result ?? '';
 
-  if (!includeAborted && (moves < 2 || (meResult === 'abandoned' && moves < 2))) {
+  if (!includeAborted && moves < 2) {
     return null;
   }
 
@@ -217,7 +243,7 @@ function wrapFetchError(error: unknown, signal?: AbortSignal): never {
  */
 export async function fetchChessComGames(
   username: string,
-  year: number,
+  year: number = getDefaultSeasonYear(),
   options?: FetchOptions,
   onProgress?: (p: WorkerProgressPayload) => void,
 ): Promise<PlatformFetchResult> {
@@ -234,6 +260,7 @@ export async function fetchChessComGames(
   const includeAborted = options?.includeAborted ?? false;
   const maxGames = options?.maxGames ?? DEFAULT_MAX_GAMES;
   const signal = options?.signal;
+  const fetchFn = options?.fetchFn;
 
   if (signal?.aborted) {
     throw new ApiClientError('ABORTED', 'Chess.com fetch aborted', { platform: 'chesscom' });
@@ -243,7 +270,11 @@ export async function fetchChessComGames(
 
   let profileRes: Response;
   try {
-    profileRes = await fetchWithRetry(`${CHESSCOM_API_BASE}/player/${encodedUser}`, { signal });
+    profileRes = await fetchWithRetry(
+      `${CHESSCOM_API_BASE}/player/${encodedUser}`,
+      { signal },
+      { fetchFn },
+    );
   } catch (error) {
     wrapFetchError(error, signal);
   }
@@ -272,7 +303,7 @@ export async function fetchChessComGames(
     platform: 'chesscom',
     username: cleanUser,
     displayName: profileData.username || profileData.name || cleanUser,
-    avatarUrl: profileData.avatar || undefined,
+    avatarUrl: sanitizeHttpsAvatarUrl(profileData.avatar),
     title: profileData.title || undefined,
     url: profileData.url || `https://www.chess.com/member/${encodedUser}`,
   };
@@ -282,6 +313,7 @@ export async function fetchChessComGames(
     archivesRes = await fetchWithRetry(
       `${CHESSCOM_API_BASE}/player/${encodedUser}/games/archives`,
       { signal },
+      { fetchFn },
     );
   } catch (error) {
     wrapFetchError(error, signal);
@@ -328,10 +360,19 @@ export async function fetchChessComGames(
     };
   }
 
+  const resolvedTz = resolveTimeZone(options?.timeZone);
   const games: NormalizedGame[] = [];
   let nextArchiveIdx = 0;
   let completedArchives = 0;
   let truncated = false;
+
+  const truncationController = new AbortController();
+  const onExternalAbort = () => truncationController.abort(signal?.reason);
+  if (signal?.aborted) {
+    truncationController.abort(signal.reason);
+  } else {
+    signal?.addEventListener('abort', onExternalAbort, { once: true });
+  }
 
   const runWorker = async (): Promise<void> => {
     while (!truncated) {
@@ -340,18 +381,35 @@ export async function fetchChessComGames(
       }
 
       const idx = nextArchiveIdx++;
-      if (idx >= selectedArchives.length) {
+      if (idx >= selectedArchives.length || truncated) {
         break;
       }
 
       const archiveUrl = selectedArchives[idx];
+      if (!isAllowedArchiveUrl(archiveUrl)) {
+        warnings.push('Skipped Chess.com archive with untrusted origin.');
+        completedArchives++;
+        continue;
+      }
+
       const label = extractArchiveLabel(archiveUrl);
 
       let archiveRes: Response;
       try {
-        archiveRes = await fetchWithRetry(archiveUrl, { signal });
+        archiveRes = await fetchWithRetry(
+          archiveUrl,
+          { signal: truncationController.signal },
+          { fetchFn },
+        );
       } catch (error) {
+        if (truncated && !signal?.aborted && isAbortError(error)) {
+          return;
+        }
         wrapFetchError(error, signal);
+      }
+
+      if (truncated) {
+        break;
       }
 
       if (archiveRes.status === 404) {
@@ -389,10 +447,6 @@ export async function fetchChessComGames(
       const rawGames = Array.isArray(payload.games) ? payload.games : [];
 
       for (let i = 0; i < rawGames.length; i++) {
-        if (games.length >= maxGames) {
-          truncated = true;
-          break;
-        }
         const normalized = parseChessComGame(
           rawGames[i],
           cleanUser,
@@ -401,9 +455,18 @@ export async function fetchChessComGames(
           includeAborted,
           games.length,
         );
-        if (normalized) {
-          games.push(normalized);
+        if (!normalized) {
+          continue;
         }
+        if (getLocalDateParts(normalized.timestamp, resolvedTz).year !== year) {
+          continue;
+        }
+        if (games.length >= maxGames) {
+          truncated = true;
+          truncationController.abort();
+          break;
+        }
+        games.push(normalized);
       }
 
       completedArchives++;
@@ -417,7 +480,11 @@ export async function fetchChessComGames(
   };
 
   const workerCount = Math.min(ARCHIVE_CONCURRENCY, selectedArchives.length);
-  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  try {
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  } finally {
+    signal?.removeEventListener('abort', onExternalAbort);
+  }
 
   games.sort((a, b) => a.timestamp - b.timestamp);
 

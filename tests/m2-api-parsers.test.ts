@@ -140,6 +140,40 @@ describe('M2 Retry Utility (fetchWithRetry)', () => {
       ),
     ).rejects.toMatchObject({ name: 'AbortError' });
   });
+
+  it('retries transient 502/503/504 responses and parses HTTP-date Retry-After headers', async () => {
+    const fixedNow = Date.UTC(2026, 5, 1, 12, 0, 0);
+    const retryDateHeader = new Date(fixedNow + 4000).toUTCString();
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('bad gateway', { status: 502 }))
+      .mockResolvedValueOnce(
+        new Response('unavailable', {
+          status: 503,
+          headers: { 'Retry-After': retryDateHeader },
+        }),
+      )
+      .mockResolvedValueOnce(new Response('timeout', { status: 504 }))
+      .mockResolvedValueOnce(jsonResponse({ ok: true }, 200));
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    const delays: number[] = [];
+    const res = await fetchWithRetry('https://example.test/transient', undefined, {
+      maxRetries: 3,
+      baseDelayMs: 500,
+      randomFn: () => 0,
+      nowFn: () => fixedNow,
+      sleepFn: async (ms) => {
+        delays.push(ms);
+      },
+    });
+
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(delays).toEqual([500, 4000, 2000]);
+  });
 });
 
 describe('M2 PGN Parser & Bug Fix #1', () => {
@@ -214,9 +248,15 @@ describe('M2 Opening Normalizer', () => {
     expect(normalizeOpening('Center Game: Danish Gambit')).toBe('Danish Gambit');
   });
 
-  it('normalizes via ecoUrl, ECO code fallback, and Unclassified fallback', () => {
+  it('normalizes via ecoUrl, ECO code fallback, Unclassified fallback, and malformed % sequences', () => {
     expect(normalizeOpening('', 'https://www.chess.com/openings/London-System-2...d5-3.Bf4')).toBe(
       'London System',
+    );
+    expect(() =>
+      normalizeOpening('', 'https://www.chess.com/openings/%E0%A4%A-Sicilian-Defense'),
+    ).not.toThrow();
+    expect(normalizeOpening('', 'https://www.chess.com/openings/%E0%A4%A-Sicilian-Defense')).toBe(
+      'Sicilian Defense',
     );
     expect(normalizeOpening('', '', 'C34')).toBe("King's Gambit");
     expect(normalizeOpening('', '', 'B90')).toBe('Sicilian Defense');
@@ -413,7 +453,10 @@ describe('M2 Chess.com PubAPI Client', () => {
 
     vi.stubGlobal('fetch', fetchMock);
 
-    const result = await fetchChessComGames('Hikaru', 2026, { includeUnrated: false });
+    const result = await fetchChessComGames('Hikaru', 2026, {
+      includeUnrated: false,
+      timeZone: 'Asia/Tokyo',
+    });
 
     expect(maxInFlight).toBe(3);
     expect(requestedUrls.some((u) => u.endsWith('/2025/11'))).toBe(false);
@@ -464,6 +507,74 @@ describe('M2 Chess.com PubAPI Client', () => {
     expect(result.games).toHaveLength(10_000);
     expect(result.truncated).toBe(true);
     expect(result.truncationLimit).toBe(10_000);
+  });
+
+  it('validates archiveUrl origin, drops non-https avatars, filters target year before maxGames, and halts extra archives after truncation', async () => {
+    const requestedUrls: string[] = [];
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.endsWith('/pub/player/guarded')) {
+        return jsonResponse({
+          username: 'guarded',
+          avatar: 'http://images.chesscomfiles.com/insecure.png',
+        });
+      }
+      if (url.endsWith('/games/archives')) {
+        return jsonResponse({
+          archives: [
+            'https://evil.example/pub/player/guarded/games/2026/01',
+            'http://api.chess.com/pub/player/guarded/games/2026/01',
+            'https://api.chess.com/pub/player/guarded/games/2025/12',
+            'https://api.chess.com/pub/player/guarded/games/2026/01',
+            'https://api.chess.com/pub/player/guarded/games/2026/02',
+            'https://api.chess.com/pub/player/guarded/games/2026/03',
+            'https://api.chess.com/pub/player/guarded/games/2026/04',
+            'https://api.chess.com/pub/player/guarded/games/2026/05',
+          ],
+        });
+      }
+      if (url.endsWith('/2025/12')) {
+        // 5 games from Dec 10, 2025 -> should NOT consume maxGames=2 budget for 2026
+        return jsonResponse({
+          games: Array.from({ length: 5 }, (_, i) => ({
+            url: `https://chess.com/game/prev-${i}`,
+            end_time: Math.floor(Date.UTC(2025, 11, 10, 12, i, 0) / 1000),
+            rated: true,
+            time_class: 'blitz',
+            rules: 'chess',
+            pgn: '1. e4 e5 2. Nf3 Nc6 1-0',
+            white: { username: 'guarded', rating: 1500, result: 'win' },
+            black: { username: `opp${i}`, rating: 1500, result: 'resigned' },
+          })),
+        });
+      }
+      if (url.endsWith('/2026/01')) {
+        return jsonResponse({
+          games: Array.from({ length: 3 }, (_, i) => ({
+            url: `https://chess.com/game/jan-${i}`,
+            end_time: Math.floor(Date.UTC(2026, 0, 15, 12, i, 0) / 1000),
+            rated: true,
+            time_class: 'blitz',
+            rules: 'chess',
+            pgn: '1. e4 e5 2. Nf3 Nc6 1-0',
+            white: { username: 'guarded', rating: 1500, result: 'win' },
+            black: { username: `opp${i}`, rating: 1500, result: 'resigned' },
+          })),
+        });
+      }
+      return jsonResponse({ games: [] });
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await fetchChessComGames('guarded', 2026, { maxGames: 2, timeZone: 'UTC' });
+    expect(res.profile.avatarUrl).toBeUndefined();
+    expect(requestedUrls.some((u) => u.includes('evil.example'))).toBe(false);
+    expect(requestedUrls.some((u) => u.startsWith('http://'))).toBe(false);
+    expect(requestedUrls.some((u) => u.endsWith('/2026/05'))).toBe(false);
+    expect(res.games).toHaveLength(2);
+    expect(res.truncated).toBe(true);
   });
 });
 

@@ -10,7 +10,7 @@ import type {
   RivalryComparisonResult,
   RivalryPlayerData,
   TimeClass,
-} from '../types';
+} from '../types/index.js';
 
 function normalizeHandle(handle?: string): string {
   return (handle ?? '').trim().toLowerCase().replace(/^@/, '');
@@ -62,7 +62,7 @@ export function extractOpponentRecords(games: NormalizedGame[]): OpponentRecord[
   for (const game of games) {
     const rawName = (game.oppName ?? '').trim();
     const oppLower = normalizeHandle(rawName);
-    if (!oppLower) continue;
+    if (!oppLower || oppLower === 'anonymous') continue;
 
     const key = `${game.platform}:${oppLower}`;
     let rec = map.get(key);
@@ -190,6 +190,7 @@ export function findMutualOpponents(
 
   const mutuals: MutualOpponentRecord[] = [];
   for (const p2Rec of p2Opponents) {
+    if (!p2Rec.oppLower || p2Rec.oppLower === 'anonymous') continue;
     const p1Rec = p1Map.get(`${p2Rec.platform}:${p2Rec.oppLower}`);
     if (!p1Rec) continue;
     mutuals.push({
@@ -462,16 +463,20 @@ export function computeCompatibilityScore(
   };
 }
 
+const MIN_MIDNIGHT_SAMPLE = 10;
+
 function resolveTiltLoser(
   p1: ChessWrappedStats,
   p2: ChessWrappedStats,
 ): 'p1' | 'p2' | 'tie' | 'none' {
-  const p1HasMidnight = p1.midnightGames > 0 && p1.midnightWinRate !== null;
-  const p2HasMidnight = p2.midnightGames > 0 && p2.midnightWinRate !== null;
+  const p1HasMidnightSample =
+    p1.midnightGames >= MIN_MIDNIGHT_SAMPLE && p1.midnightWinRate !== null;
+  const p2HasMidnightSample =
+    p2.midnightGames >= MIN_MIDNIGHT_SAMPLE && p2.midnightWinRate !== null;
   const p1Tilt = p1.worstTilt?.losses ?? 0;
   const p2Tilt = p2.worstTilt?.losses ?? 0;
 
-  if (p1HasMidnight && p2HasMidnight) {
+  if (p1HasMidnightSample && p2HasMidnightSample) {
     const r1 = p1.midnightWinRate!;
     const r2 = p2.midnightWinRate!;
     if (r1 < r2) return 'p1';
@@ -481,17 +486,10 @@ function resolveTiltLoser(
     return 'tie';
   }
 
-  if (p1HasMidnight !== p2HasMidnight) {
-    if (p1Tilt > p2Tilt) return 'p1';
-    if (p2Tilt > p1Tilt) return 'p2';
-    if (p1HasMidnight && (p1.midnightWinRate ?? 100) < 50) return 'p1';
-    if (p2HasMidnight && (p2.midnightWinRate ?? 100) < 50) return 'p2';
+  if (p1Tilt === 0 && p2Tilt === 0 && p1.midnightGames === 0 && p2.midnightGames === 0) {
     return 'none';
   }
 
-  if (p1Tilt === 0 && p2Tilt === 0) return 'none';
-  if (p1Tilt > p2Tilt) return 'p1';
-  if (p2Tilt > p1Tilt) return 'p2';
   return 'tie';
 }
 
@@ -523,9 +521,12 @@ function buildRivalryVerdict(params: {
         ? `0 direct ${year} matches between ${p1.displayName} and ${p2.displayName} — virtual showdown decided by raw forensics`
         : `Cross-platform virtual showdown between ${p1.displayName} and ${p2.displayName} in ${year}`;
 
+  const maxPeak = Math.max(p1.peakRating, p2.peakRating);
   const eloClause =
     eloLeader === 'tie'
-      ? `Deadlocked at ${p1.peakRating} Peak ELO`
+      ? maxPeak === 0
+        ? 'Both players unrated'
+        : `Deadlocked at ${p1.peakRating} Peak ELO`
       : `${eloLeader === 'p1' ? p1.displayName : p2.displayName} holds the Peak ELO crown (+${eloDiff} ELO)`;
 
   const flagClause =
@@ -533,11 +534,15 @@ function buildRivalryVerdict(params: {
       ? `Clock-flagging honors split even`
       : `${flagKing === 'p1' ? p1.displayName : p2.displayName} reigns as Flag King`;
 
+  const hasSufficientMidnightSample =
+    p1.midnightGames >= MIN_MIDNIGHT_SAMPLE && p2.midnightGames >= MIN_MIDNIGHT_SAMPLE;
   const tiltClause =
     tiltLoser === 'none'
       ? `neither player logged midnight tilt damage`
       : tiltLoser === 'tie'
-        ? `both share equal midnight tilt scars`
+        ? hasSufficientMidnightSample
+          ? `both share equal midnight tilt scars`
+          : `insufficient midnight sample (<10 games) to call a 2 AM tilt loser`
         : `${tiltLoser === 'p1' ? p1.displayName : p2.displayName} tilts harder after midnight`;
 
   return `${h2hClause}. ${eloClause}; ${flagClause}, while ${tiltClause}.`;

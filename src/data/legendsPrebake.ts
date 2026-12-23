@@ -1,6 +1,7 @@
-import { computeWrappedStats } from '../engine/forensics';
-import { getCanonicalOpeningMoves } from '../engine/miniBoard';
-import { extractOpponentRecords } from '../engine/rivalry';
+import { getDefaultSeasonYear, getSeasonDateBoundsUtc } from '../config/season.js';
+import { computeWrappedStats } from '../engine/forensics.js';
+import { getCanonicalOpeningMoves } from '../engine/miniBoard.js';
+import { extractOpponentRecords } from '../engine/rivalry.js';
 import {
   ApiClientError,
   type ChessWrappedStats,
@@ -15,10 +16,10 @@ import {
   type PlatformSpeedKey,
   type PlatformSpeedStat,
   type TimeClass,
-} from '../types';
-import { getLocalDateParts } from '../utils/timezone';
-import { fetchChessComGames } from './chessComClient';
-import { fetchLichessGames } from './lichessClient';
+} from '../types/index.js';
+import { getLocalDateParts } from '../utils/timezone.js';
+import { fetchChessComGames } from './chessComClient.js';
+import { fetchLichessGames } from './lichessClient.js';
 
 export const LEGEND_CANDIDATE_MATRIX: readonly LegendCandidateConfig[] = [
   {
@@ -59,7 +60,8 @@ export const LEGEND_CANDIDATE_MATRIX: readonly LegendCandidateConfig[] = [
   },
 ] as const;
 
-export const DEFAULT_OFFLINE_VERIFIED_AT = '2026-12-09T00:00:00.000Z';
+export const DEFAULT_OFFLINE_DEMO_AT = '2026-12-09T00:00:00.000Z';
+export const DEFAULT_OFFLINE_VERIFIED_AT = DEFAULT_OFFLINE_DEMO_AT;
 
 const MONTH_DAYS_2026 = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
 
@@ -192,7 +194,7 @@ async function probePlatformCandidates(
  */
 export async function verifyLegendHandles(
   config: LegendCandidateConfig,
-  seasonYear: number = 2026,
+  seasonYear: number = getDefaultSeasonYear(),
 ): Promise<VerifyLegendHandlesResult> {
   const chessComOutcome = await probePlatformCandidates(
     'chesscom',
@@ -234,7 +236,7 @@ export async function verifyLegendHandles(
  */
 export async function fetchAndAggregateLegend(
   config: LegendCandidateConfig,
-  seasonYear: number = 2026,
+  seasonYear: number = getDefaultSeasonYear(),
   nowIso: string = new Date().toISOString(),
 ): Promise<LegendSnapshotEntry> {
   const verified = await verifyLegendHandles(config, seasonYear);
@@ -276,6 +278,7 @@ export async function fetchAndAggregateLegend(
     monogram: config.monogram,
     avatarUrl: avatarAsset,
     isLegend: true,
+    dataSource: 'live',
   };
 
   const yearGames = combinedGames.filter(
@@ -305,14 +308,15 @@ export async function fetchAndAggregateLegend(
 function buildLegendHeatmap2026(
   monthlyCounts: readonly number[],
   seed: number,
+  year = 2026,
 ): {
   heatmapStartDow: number;
   heatmapColumns: number;
   heatmapDays: number[];
   heatmapMatrix: (number | null)[];
 } {
-  const daysInYear = 365;
-  const heatmapStartDow = new Date(Date.UTC(2026, 0, 1)).getUTCDay();
+  const { daysInYear } = getSeasonDateBoundsUtc(year);
+  const heatmapStartDow = new Date(Date.UTC(year, 0, 1)).getUTCDay();
   const heatmapColumns = Math.ceil((heatmapStartDow + daysInYear) / 7);
   const heatmapDays = new Array<number>(daysInYear).fill(0);
 
@@ -324,7 +328,7 @@ function buildLegendHeatmap2026(
 
   let dayCursor = 0;
   for (let m = 0; m < 12; m++) {
-    const dim = MONTH_DAYS_2026[m];
+    const dim = m === 1 && daysInYear === 366 ? 29 : MONTH_DAYS_2026[m];
     const target = monthlyCounts[m] ?? 0;
     const weights = new Array<number>(dim);
     let weightSum = 0;
@@ -420,7 +424,7 @@ function makeSpeedBucket(
     history: [
       { timestamp: Date.UTC(2026, 0, 10, 15, 0, 0), rating: startRating, url },
       { timestamp: Date.UTC(2026, 6, 15, 18, 0, 0), rating: peakRating, url },
-      { timestamp: Date.UTC(2026, 11, 20, 20, 0, 0), rating: endRating, url },
+      { timestamp: Date.UTC(2026, 10, 30, 20, 0, 0), rating: endRating, url },
     ],
   };
 }
@@ -545,6 +549,7 @@ function buildOfflineLegendStatsMap(): Record<LegendId, ChessWrappedStats> {
 
   const hikaruStats: ChessWrappedStats = {
     isLegend: true,
+    dataSource: 'demo_snapshot',
     year: 2026,
     timeZone: 'America/New_York',
     displayName: 'Hikaru Nakamura',
@@ -563,43 +568,13 @@ function buildOfflineLegendStatsMap(): Record<LegendId, ChessWrappedStats> {
     peakRating: 3342,
     peakFormat: 'Blitz',
     peakPlatform: 'chesscom',
-    peakRatingUrl: 'https://www.chess.com/member/hikaru',
+    peakRatingUrl: '#',
     primaryPlatformSpeed: 'chesscom:blitz',
     eloDelta: 68,
     platformSpeedStats: {
-      'chesscom:blitz': makeSpeedBucket(
-        'chesscom',
-        'blitz',
-        3400,
-        2790,
-        230,
-        380,
-        3342,
-        68,
-        'https://www.chess.com/member/hikaru',
-      ),
-      'chesscom:bullet': makeSpeedBucket(
-        'chesscom',
-        'bullet',
-        5200,
-        4220,
-        340,
-        640,
-        3318,
-        44,
-        'https://www.chess.com/member/hikaru',
-      ),
-      'lichess:bullet': makeSpeedBucket(
-        'lichess',
-        'bullet',
-        1480,
-        1210,
-        90,
-        180,
-        3295,
-        52,
-        'https://lichess.org/@/GMHikaru',
-      ),
+      'chesscom:blitz': makeSpeedBucket('chesscom', 'blitz', 3400, 2790, 230, 380, 3342, 68, '#'),
+      'chesscom:bullet': makeSpeedBucket('chesscom', 'bullet', 5200, 4220, 340, 640, 3318, 44, '#'),
+      'lichess:bullet': makeSpeedBucket('lichess', 'bullet', 1480, 1210, 90, 180, 3295, 52, '#'),
     },
     totalMoves: 385540,
     avgMoves: 37,
@@ -638,14 +613,14 @@ function buildOfflineLegendStatsMap(): Record<LegendId, ChessWrappedStats> {
       oppName: 'MagnusCarlsen',
       platform: 'chesscom',
       timeClass: 'blitz',
-      url: 'https://www.chess.com/member/hikaru',
+      url: '#',
     },
     fastestCollapse: {
       moves: 13,
       oppName: 'DanielNaroditsky',
       platform: 'chesscom',
       timeClass: 'bullet',
-      url: 'https://www.chess.com/member/hikaru',
+      url: '#',
       myColor: 'black',
       sanMoves: hikaruCollapseSan,
       termination: 'checkmated',
@@ -683,7 +658,7 @@ function buildOfflineLegendStatsMap(): Record<LegendId, ChessWrappedStats> {
       oppRating: 3310,
       timeClass: 'bullet',
       platform: 'chesscom',
-      url: 'https://www.chess.com/member/hikaru',
+      url: '#',
       timestamp: Date.UTC(2026, 7, 9, 20, 15, 0),
     },
     biggestTimeBankRegret: {
@@ -695,7 +670,7 @@ function buildOfflineLegendStatsMap(): Record<LegendId, ChessWrappedStats> {
       oppName: 'DanielNaroditsky',
       timeClass: 'bullet',
       platform: 'chesscom',
-      url: 'https://www.chess.com/member/hikaru',
+      url: '#',
       timestamp: Date.UTC(2026, 8, 3, 19, 10, 0),
     },
     openingPaceSec: 0.9,
@@ -784,6 +759,7 @@ function buildOfflineLegendStatsMap(): Record<LegendId, ChessWrappedStats> {
 
   const gothamStats: ChessWrappedStats = {
     isLegend: true,
+    dataSource: 'demo_snapshot',
     year: 2026,
     timeZone: 'America/New_York',
     displayName: 'GothamChess',
@@ -802,43 +778,13 @@ function buildOfflineLegendStatsMap(): Record<LegendId, ChessWrappedStats> {
     peakRating: 2714,
     peakFormat: 'Blitz',
     peakPlatform: 'chesscom',
-    peakRatingUrl: 'https://www.chess.com/member/gothamchess',
+    peakRatingUrl: '#',
     primaryPlatformSpeed: 'chesscom:blitz',
     eloDelta: 94,
     platformSpeedStats: {
-      'chesscom:blitz': makeSpeedBucket(
-        'chesscom',
-        'blitz',
-        1768,
-        1090,
-        142,
-        536,
-        2714,
-        94,
-        'https://www.chess.com/member/gothamchess',
-      ),
-      'chesscom:bullet': makeSpeedBucket(
-        'chesscom',
-        'bullet',
-        590,
-        340,
-        40,
-        210,
-        2640,
-        38,
-        'https://www.chess.com/member/gothamchess',
-      ),
-      'chesscom:rapid': makeSpeedBucket(
-        'chesscom',
-        'rapid',
-        295,
-        178,
-        28,
-        89,
-        2690,
-        45,
-        'https://www.chess.com/member/gothamchess',
-      ),
+      'chesscom:blitz': makeSpeedBucket('chesscom', 'blitz', 1768, 1090, 142, 536, 2714, 94, '#'),
+      'chesscom:bullet': makeSpeedBucket('chesscom', 'bullet', 590, 340, 40, 210, 2640, 38, '#'),
+      'chesscom:rapid': makeSpeedBucket('chesscom', 'rapid', 295, 178, 28, 89, 2690, 45, '#'),
     },
     totalMoves: 85760,
     avgMoves: 32,
@@ -877,14 +823,14 @@ function buildOfflineLegendStatsMap(): Record<LegendId, ChessWrappedStats> {
       oppName: 'GM_Danya',
       platform: 'chesscom',
       timeClass: 'blitz',
-      url: 'https://www.chess.com/member/gothamchess',
+      url: '#',
     },
     fastestCollapse: {
       moves: 11,
       oppName: 'IM_Tactical',
       platform: 'chesscom',
       timeClass: 'blitz',
-      url: 'https://www.chess.com/member/gothamchess',
+      url: '#',
       myColor: 'white',
       sanMoves: gothamCollapseSan,
       termination: 'checkmated',
@@ -922,7 +868,7 @@ function buildOfflineLegendStatsMap(): Record<LegendId, ChessWrappedStats> {
       oppRating: 2685,
       timeClass: 'blitz',
       platform: 'chesscom',
-      url: 'https://www.chess.com/member/gothamchess',
+      url: '#',
       timestamp: Date.UTC(2026, 5, 21, 18, 20, 0),
     },
     biggestTimeBankRegret: {
@@ -934,7 +880,7 @@ function buildOfflineLegendStatsMap(): Record<LegendId, ChessWrappedStats> {
       oppName: 'IM_Tactical',
       timeClass: 'blitz',
       platform: 'chesscom',
-      url: 'https://www.chess.com/member/gothamchess',
+      url: '#',
       timestamp: Date.UTC(2026, 9, 4, 21, 0, 0),
     },
     openingPaceSec: 2.4,
@@ -1032,6 +978,7 @@ function buildOfflineLegendStatsMap(): Record<LegendId, ChessWrappedStats> {
 
   const magnusStats: ChessWrappedStats = {
     isLegend: true,
+    dataSource: 'demo_snapshot',
     year: 2026,
     timeZone: 'Europe/Oslo',
     displayName: 'Magnus Carlsen',
@@ -1050,54 +997,14 @@ function buildOfflineLegendStatsMap(): Record<LegendId, ChessWrappedStats> {
     peakRating: 3365,
     peakFormat: 'Blitz',
     peakPlatform: 'chesscom',
-    peakRatingUrl: 'https://www.chess.com/member/magnuscarlsen',
+    peakRatingUrl: '#',
     primaryPlatformSpeed: 'chesscom:blitz',
     eloDelta: 42,
     platformSpeedStats: {
-      'chesscom:blitz': makeSpeedBucket(
-        'chesscom',
-        'blitz',
-        680,
-        562,
-        62,
-        56,
-        3365,
-        42,
-        'https://www.chess.com/member/magnuscarlsen',
-      ),
-      'chesscom:bullet': makeSpeedBucket(
-        'chesscom',
-        'bullet',
-        440,
-        354,
-        36,
-        50,
-        3320,
-        28,
-        'https://www.chess.com/member/magnuscarlsen',
-      ),
-      'lichess:blitz': makeSpeedBucket(
-        'lichess',
-        'blitz',
-        370,
-        306,
-        34,
-        30,
-        3348,
-        35,
-        'https://lichess.org/@/DrNykterstein',
-      ),
-      'lichess:bullet': makeSpeedBucket(
-        'lichess',
-        'bullet',
-        450,
-        368,
-        43,
-        39,
-        3310,
-        31,
-        'https://lichess.org/@/DrNykterstein',
-      ),
+      'chesscom:blitz': makeSpeedBucket('chesscom', 'blitz', 680, 562, 62, 56, 3365, 42, '#'),
+      'chesscom:bullet': makeSpeedBucket('chesscom', 'bullet', 440, 354, 36, 50, 3320, 28, '#'),
+      'lichess:blitz': makeSpeedBucket('lichess', 'blitz', 370, 306, 34, 30, 3348, 35, '#'),
+      'lichess:bullet': makeSpeedBucket('lichess', 'bullet', 450, 368, 43, 39, 3310, 31, '#'),
     },
     totalMoves: 93120,
     avgMoves: 48,
@@ -1136,14 +1043,14 @@ function buildOfflineLegendStatsMap(): Record<LegendId, ChessWrappedStats> {
       oppName: 'Firouzja2003',
       platform: 'lichess',
       timeClass: 'blitz',
-      url: 'https://lichess.org/@/DrNykterstein',
+      url: '#',
     },
     fastestCollapse: {
       moves: 16,
       oppName: 'Hikaru',
       platform: 'chesscom',
       timeClass: 'blitz',
-      url: 'https://www.chess.com/member/magnuscarlsen',
+      url: '#',
       myColor: 'black',
       sanMoves: magnusCollapseSan,
       termination: 'checkmated',
@@ -1181,7 +1088,7 @@ function buildOfflineLegendStatsMap(): Record<LegendId, ChessWrappedStats> {
       oppRating: 3298,
       timeClass: 'bullet',
       platform: 'lichess',
-      url: 'https://lichess.org/@/DrNykterstein',
+      url: '#',
       timestamp: Date.UTC(2026, 5, 11, 21, 10, 0),
     },
     biggestTimeBankRegret: {
@@ -1193,7 +1100,7 @@ function buildOfflineLegendStatsMap(): Record<LegendId, ChessWrappedStats> {
       oppName: 'Hikaru',
       timeClass: 'blitz',
       platform: 'chesscom',
-      url: 'https://www.chess.com/member/magnuscarlsen',
+      url: '#',
       timestamp: Date.UTC(2026, 8, 19, 17, 45, 0),
     },
     openingPaceSec: 1.6,
@@ -1283,6 +1190,7 @@ function buildOfflineLegendStatsMap(): Record<LegendId, ChessWrappedStats> {
 
   const rosenStats: ChessWrappedStats = {
     isLegend: true,
+    dataSource: 'demo_snapshot',
     year: 2026,
     timeZone: 'America/Chicago',
     displayName: 'Eric Rosen',
@@ -1301,54 +1209,14 @@ function buildOfflineLegendStatsMap(): Record<LegendId, ChessWrappedStats> {
     peakRating: 2688,
     peakFormat: 'Blitz',
     peakPlatform: 'lichess',
-    peakRatingUrl: 'https://lichess.org/@/EricRosen',
+    peakRatingUrl: '#',
     primaryPlatformSpeed: 'lichess:blitz',
     eloDelta: 55,
     platformSpeedStats: {
-      'lichess:blitz': makeSpeedBucket(
-        'lichess',
-        'blitz',
-        1310,
-        862,
-        104,
-        344,
-        2688,
-        55,
-        'https://lichess.org/@/EricRosen',
-      ),
-      'lichess:bullet': makeSpeedBucket(
-        'lichess',
-        'bullet',
-        570,
-        355,
-        44,
-        171,
-        2612,
-        31,
-        'https://lichess.org/@/EricRosen',
-      ),
-      'chesscom:blitz': makeSpeedBucket(
-        'chesscom',
-        'blitz',
-        930,
-        598,
-        72,
-        260,
-        2645,
-        41,
-        'https://www.chess.com/member/imrosen',
-      ),
-      'chesscom:rapid': makeSpeedBucket(
-        'chesscom',
-        'rapid',
-        310,
-        197,
-        28,
-        85,
-        2660,
-        29,
-        'https://www.chess.com/member/imrosen',
-      ),
+      'lichess:blitz': makeSpeedBucket('lichess', 'blitz', 1310, 862, 104, 344, 2688, 55, '#'),
+      'lichess:bullet': makeSpeedBucket('lichess', 'bullet', 570, 355, 44, 171, 2612, 31, '#'),
+      'chesscom:blitz': makeSpeedBucket('chesscom', 'blitz', 930, 598, 72, 260, 2645, 41, '#'),
+      'chesscom:rapid': makeSpeedBucket('chesscom', 'rapid', 310, 197, 28, 85, 2660, 29, '#'),
     },
     totalMoves: 102960,
     avgMoves: 33,
@@ -1387,14 +1255,14 @@ function buildOfflineLegendStatsMap(): Record<LegendId, ChessWrappedStats> {
       oppName: 'GM_BlitzKing',
       platform: 'lichess',
       timeClass: 'blitz',
-      url: 'https://lichess.org/@/EricRosen',
+      url: '#',
     },
     fastestCollapse: {
       moves: 12,
       oppName: 'NM_Trapper',
       platform: 'lichess',
       timeClass: 'blitz',
-      url: 'https://lichess.org/@/EricRosen',
+      url: '#',
       myColor: 'black',
       sanMoves: rosenCollapseSan,
       termination: 'checkmated',
@@ -1432,7 +1300,7 @@ function buildOfflineLegendStatsMap(): Record<LegendId, ChessWrappedStats> {
       oppRating: 2640,
       timeClass: 'bullet',
       platform: 'lichess',
-      url: 'https://lichess.org/@/EricRosen',
+      url: '#',
       timestamp: Date.UTC(2026, 6, 29, 20, 40, 0),
     },
     biggestTimeBankRegret: {
@@ -1444,7 +1312,7 @@ function buildOfflineLegendStatsMap(): Record<LegendId, ChessWrappedStats> {
       oppName: 'NM_Trapper',
       timeClass: 'blitz',
       platform: 'lichess',
-      url: 'https://lichess.org/@/EricRosen',
+      url: '#',
       timestamp: Date.UTC(2026, 7, 14, 22, 15, 0),
     },
     openingPaceSec: 2.1,
@@ -1686,7 +1554,7 @@ function buildSymmetricLegendOpponents(): Record<LegendId, OpponentRecord[]> {
  * preserving every `SAMPLE_LEGENDS` invariant and strictly symmetric H2H records.
  */
 export function buildOfflineVerifiedLegendsSnapshot(
-  verifiedAt: string = DEFAULT_OFFLINE_VERIFIED_AT,
+  verifiedAt: string = DEFAULT_OFFLINE_DEMO_AT,
 ): LegendsSnapshotFile {
   const statsMap = buildOfflineLegendStatsMap();
   const opponentsMap = buildSymmetricLegendOpponents();
@@ -1697,7 +1565,7 @@ export function buildOfflineVerifiedLegendsSnapshot(
       id: cfg.id,
       tagline: `${stats.totalGames.toLocaleString('en-US')} games • Peak ${stats.peakRating} ${stats.peakFormat}`,
       avatarAsset: `/avatars/${cfg.id}.svg`,
-      source: 'verified_snapshot',
+      source: 'demo_snapshot',
       verifiedAt,
       handlesVerified: {
         chessCom: stats.chessComHandle,
@@ -1729,11 +1597,14 @@ export interface PrebakeLegendsOptions {
 export async function prebakeLegendsSnapshot(
   options?: PrebakeLegendsOptions,
 ): Promise<LegendsSnapshotFile> {
-  const seasonYear = options?.seasonYear ?? 2026;
+  const seasonYear = options?.seasonYear ?? getDefaultSeasonYear();
   const allowOfflineFallback = Boolean(options?.allowOfflineFallback);
-  const nowIso = options?.nowIso ?? new Date().toISOString();
+  const liveNowIso = options?.nowIso ?? new Date().toISOString();
+  const offlineNowIso = options?.nowIso ?? DEFAULT_OFFLINE_DEMO_AT;
 
-  const offlineSnapshot = allowOfflineFallback ? buildOfflineVerifiedLegendsSnapshot(nowIso) : null;
+  const offlineSnapshot = allowOfflineFallback
+    ? buildOfflineVerifiedLegendsSnapshot(offlineNowIso)
+    : null;
   const offlineById = new Map<LegendId, LegendSnapshotEntry>(
     offlineSnapshot?.legends.map((entry) => [entry.id, entry]) ?? [],
   );
@@ -1741,7 +1612,7 @@ export async function prebakeLegendsSnapshot(
   const legends: LegendSnapshotEntry[] = [];
   for (const config of LEGEND_CANDIDATE_MATRIX) {
     try {
-      const liveEntry = await fetchAndAggregateLegend(config, seasonYear, nowIso);
+      const liveEntry = await fetchAndAggregateLegend(config, seasonYear, liveNowIso);
       legends.push(liveEntry);
     } catch (error) {
       if (!allowOfflineFallback) {
@@ -1755,10 +1626,11 @@ export async function prebakeLegendsSnapshot(
     }
   }
 
+  const hasLive = legends.some((entry) => entry.source === 'live');
   return {
     version: 1,
-    seasonYear: 2026,
-    generatedAt: nowIso,
+    seasonYear: hasLive ? seasonYear : (offlineSnapshot?.seasonYear ?? seasonYear),
+    generatedAt: hasLive ? liveNowIso : offlineNowIso,
     legends,
   };
 }

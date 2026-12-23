@@ -165,7 +165,7 @@ describe('M3: Individual Story Slides & Null/Edge-Case Safety', () => {
     render(createElement(Slide2Distance, { stats }));
 
     expect(screen.getByTestId('slide2-total-moves')).toHaveTextContent(
-      stats.totalMoves.toLocaleString(),
+      stats.totalMoves.toLocaleString('en-US'),
     );
     expect(screen.getByText(/37 moves\/game/i)).toBeInTheDocument();
     expect(screen.getByText(/19\.3 kilometers/i)).toBeInTheDocument();
@@ -191,9 +191,9 @@ describe('M3: Individual Story Slides & Null/Edge-Case Safety', () => {
     expect(wBullet + wBlitz + wRapid).toBeCloseTo(100, 4);
 
     expect(screen.getByTestId('white-split-card')).toHaveTextContent('—');
-    expect(screen.getByTestId('white-split-card')).toHaveTextContent('0 GM');
+    expect(screen.getByTestId('white-split-card')).toHaveTextContent('0 GAMES');
     expect(screen.getByTestId('black-split-card')).toHaveTextContent('—');
-    expect(screen.getByTestId('black-split-card')).toHaveTextContent('0 GM');
+    expect(screen.getByTestId('black-split-card')).toHaveTextContent('0 GAMES');
   });
 
   it('Slide4Openings handles null mostLethal/cursedHabit and falls back through topSignatureOpeningMoves & canonical moves', () => {
@@ -216,6 +216,10 @@ describe('M3: Individual Story Slides & Null/Edge-Case Safety', () => {
     expect(screen.getByTestId('slide4-miniboard')).toBeInTheDocument();
     // Canonical Vienna Game places White Queen on h5
     expect(container.querySelector('[data-piece="white-Q"][data-square="h5"]')).not.toBeNull();
+
+    // Opening bars scale proportionally to the top opening pct (top opening bar is 100%)
+    const firstBar = screen.getByTestId('opening-row-0').querySelector('.h-full') as HTMLElement;
+    expect(firstBar.style.width).toBe('100%');
   });
 
   it('Slide5HighsLows handles null giantKiller, guarded URL, <15 moves badge, missing sanMoves fallback, and missing myColor inference', () => {
@@ -236,6 +240,10 @@ describe('M3: Individual Story Slides & Null/Edge-Case Safety', () => {
 
     expect(screen.getByTestId('giant-killer-card')).toHaveTextContent(
       /No higher-rated upset victories/i,
+    );
+    expect(screen.getByTestId('fastest-collapse-card')).toHaveTextContent('FASTEST COLLAPSE');
+    expect(screen.getByTestId('fastest-collapse-card')).not.toHaveTextContent(
+      'FASTEST COLLAPSE ??',
     );
     expect(screen.getByTestId('under-15-badge')).toHaveTextContent('< 15 MOVES');
     expect(screen.queryByTestId('inspect-crime-scene-link')).toBeNull();
@@ -354,6 +362,22 @@ describe('M3: StoryFlow Navigation, Tap Zones, Swipe, Keyboard & SFX', () => {
 
     expect(screen.getByTestId('story-counter')).toHaveTextContent('SLIDE 1 / 7');
     expect(screen.getByTestId('story-prev-btn')).toHaveStyle({ visibility: 'hidden' });
+
+    // Tablist / tabpanel ARIA wiring & roving tabIndex & selectable stage
+    const firstTab = screen.getByTestId('story-progress-0');
+    const secondTab = screen.getByTestId('story-progress-1');
+    expect(firstTab).toHaveAttribute('aria-selected', 'true');
+    expect(firstTab).toHaveAttribute('tabindex', '0');
+    expect(firstTab).toHaveAttribute('aria-controls', 'story-tabpanel-0');
+    expect(secondTab).toHaveAttribute('tabindex', '-1');
+
+    const tabpanel = screen.getByRole('tabpanel');
+    expect(tabpanel).toHaveAttribute('id', 'story-tabpanel-0');
+    expect(tabpanel).toHaveAttribute('aria-labelledby', 'story-slide-tab-0');
+
+    const stageEl = screen.getByTestId('story-stage');
+    expect(stageEl).not.toHaveClass('select-none');
+    expect(screen.getByTestId('story-tap-cue-next')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('story-next-btn'));
     expect(screen.getByTestId('story-counter')).toHaveTextContent('SLIDE 2 / 7');
@@ -498,7 +522,7 @@ describe('M3: BentoPreview Handoff Component', () => {
       expect(screen.getByTestId('bento-summary-card')).toHaveStyle({
         backgroundColor: THEMES[id].bg,
       });
-      expect(replaceSpy).toHaveBeenLastCalledWith(null, '', `/?y=2026&theme=${id}`);
+      expect(replaceSpy).toHaveBeenLastCalledWith(null, '', `/?legend=hikaru&y=2026&theme=${id}`);
     }
 
     fireEvent.click(screen.getByTestId('replay-story-btn'));

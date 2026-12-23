@@ -1,4 +1,9 @@
-import type { ArchetypeResult, GiantKillerRecord, TiltSpiralRecord, TimeClass } from '../types';
+import type {
+  ArchetypeResult,
+  GiantKillerRecord,
+  TiltSpiralRecord,
+  TimeClass,
+} from '../types/index.js';
 
 export interface ArchetypeInput {
   totalGames: number;

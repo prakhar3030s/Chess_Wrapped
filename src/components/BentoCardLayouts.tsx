@@ -1,3 +1,4 @@
+import { SITE_DOMAIN } from '../config/site.js';
 import type {
   BentoCopyConfig,
   ChessWrappedStats,
@@ -10,6 +11,8 @@ import {
   formatHandlesText,
   formatPeakBadgeText,
 } from '../utils/bentoCopy.js';
+import { KnightIcon } from './Icons.js';
+import { FitText } from './FitText.js';
 
 export interface LayoutCardProps {
   stats: ChessWrappedStats;
@@ -20,6 +23,27 @@ export interface LayoutCardProps {
   onAvatarError: () => void;
   showShadow: boolean;
   testId?: string;
+}
+
+function isDemoStats(stats: Pick<ChessWrappedStats, 'isLegend' | 'dataSource'>): boolean {
+  return Boolean(stats.isLegend && stats.dataSource !== 'live');
+}
+
+function DemoSnapshotBadge({ theme, pill = false }: { theme: ThemeTokens; pill?: boolean }) {
+  return (
+    <span
+      data-testid="bento-demo-badge"
+      style={{
+        backgroundColor: theme.amberBg,
+        color: theme.amberText,
+      }}
+      className={`px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider shrink-0 ${
+        pill ? 'rounded-full' : 'rounded-sm'
+      }`}
+    >
+      DEMO SNAPSHOT
+    </span>
+  );
 }
 
 function AvatarBlock({
@@ -98,10 +122,17 @@ function HeatmapStrip({
         const val = stats.heatmapMatrix[idx];
         const isNull = val === null || val === undefined;
         const level = isNull || val === 0 ? 0 : Math.min(4, Math.ceil((val / maxHeat) * 4));
+        const tooltip = isNull
+          ? undefined
+          : val <= 0
+            ? '0 games'
+            : `${val.toLocaleString('en-US')} ${val === 1 ? 'game' : 'games'}`;
         return (
           <div
             key={idx}
             data-testid={`bento-heatmap-cell-${idx}`}
+            data-heat-state={isNull ? 'null' : String(level)}
+            title={tooltip}
             style={{
               backgroundColor: theme.heat[level],
               opacity: isNull ? 0.14 : 1,
@@ -123,6 +154,7 @@ export function PopBentoCard(props: LayoutCardProps) {
   const months = Array.from({ length: 12 }, (_, idx) => stats.monthlyCounts[idx] ?? 0);
   const maxMonth = Math.max(1, ...months);
   const totalOpeningPct = stats.openings.reduce((sum, op) => sum + Math.max(0, op.pct), 0);
+  const isDemo = isDemoStats(stats);
 
   return (
     <div
@@ -146,11 +178,15 @@ export function PopBentoCard(props: LayoutCardProps) {
           radiusClass="rounded-[18px]"
         />
         <div className="min-w-0 flex-1">
-          <div className="font-display font-extrabold text-3xl sm:text-4xl leading-none tracking-tight">
+          <FitText
+            className="font-display font-extrabold text-3xl sm:text-4xl leading-none tracking-tight"
+            minFontSizePx={18}
+            maxFontSizePx={36}
+          >
             My {stats.year}
-          </div>
-          <div className="flex flex-wrap items-center gap-2 mt-2">
-            <span className="font-mono text-xs sm:text-sm text-neutral-300 truncate">
+          </FitText>
+          <div className="flex flex-wrap items-center gap-2 mt-2 min-w-0">
+            <span className="font-mono text-xs sm:text-sm text-neutral-300 truncate max-w-full">
               {handlesText}
             </span>
             <span
@@ -158,10 +194,13 @@ export function PopBentoCard(props: LayoutCardProps) {
                 backgroundColor: theme.pillBadgeBg ?? '#FFFFFF',
                 color: theme.pillBadgeText ?? '#0A0A0A',
               }}
-              className="px-2.5 py-0.5 rounded-full font-mono text-[11px] font-bold"
+              className="px-2.5 py-0.5 rounded-full font-mono text-[11px] font-bold shrink-0"
             >
-              {stats.peakRating > 0 ? `Peak ${stats.peakRating.toLocaleString()}` : 'Unrated'}
+              {stats.peakRating > 0
+                ? `Peak ${stats.peakRating.toLocaleString('en-US')}`
+                : 'Unrated'}
             </span>
+            {isDemo && <DemoSnapshotBadge theme={theme} pill />}
           </div>
         </div>
       </div>
@@ -171,15 +210,19 @@ export function PopBentoCard(props: LayoutCardProps) {
         {/* Top-Left: Acid Lime Games + 12-month bars */}
         <div
           style={{ backgroundColor: theme.limeBg, color: theme.limeText }}
-          className="rounded-[24px] p-5 flex flex-col justify-between min-h-[190px]"
+          className="cq-tile rounded-[24px] p-5 flex flex-col justify-between min-h-[190px] min-w-0 overflow-hidden"
         >
-          <div>
+          <div className="min-w-0">
             <div className="font-mono text-[11px] font-bold uppercase tracking-widest opacity-80">
               GAMES PLAYED
             </div>
-            <div className="font-display font-extrabold text-4xl sm:text-5xl leading-none mt-2 tracking-tight">
-              {stats.totalGames.toLocaleString()}
-            </div>
+            <FitText
+              className="font-display font-extrabold cq-stat-lg leading-none mt-2 tracking-tight"
+              minFontSizePx={18}
+              maxFontSizePx={48}
+            >
+              {stats.totalGames.toLocaleString('en-US')}
+            </FitText>
           </div>
           <div className="flex items-end gap-1.5 h-12 mt-4">
             {months.map((count, idx) => {
@@ -203,76 +246,126 @@ export function PopBentoCard(props: LayoutCardProps) {
         {/* Top-Right: Hot Pink Streak / Tilt + 7 pips */}
         <div
           style={{ backgroundColor: theme.redBg, color: theme.redText }}
-          className="rounded-[24px] p-5 flex flex-col justify-between min-h-[190px]"
+          className="cq-tile rounded-[24px] p-5 flex flex-col justify-between min-h-[190px] min-w-0 overflow-hidden"
         >
-          <div>
-            <div className="font-mono text-[11px] font-bold uppercase tracking-widest opacity-80">
-              {copy.mode === 'roast' ? 'WIN RATE' : 'BEST STREAK'}
-            </div>
-            <div className="font-display font-extrabold text-4xl sm:text-5xl leading-none mt-2 tracking-tight">
-              {copy.mode === 'roast' ? `${stats.winRate}%` : `${peaks.longestStreakDays}`}
-            </div>
-            <div className="font-mono text-xs font-bold mt-1.5 opacity-85">
-              {copy.mode === 'roast' ? copy.winTileFooter : 'days in a row'}
-            </div>
+          <div className="min-w-0">
+            <FitText
+              className="font-mono text-[11px] font-bold uppercase tracking-widest opacity-80"
+              minFontSizePx={8}
+              maxFontSizePx={11}
+            >
+              {copy.mode === 'roast' ? 'WIN RATE' : 'WIN RATE • STREAK'}
+            </FitText>
+            <FitText
+              className="font-display font-extrabold cq-stat-lg leading-none mt-2 tracking-tight"
+              minFontSizePx={18}
+              maxFontSizePx={48}
+            >
+              {stats.winRate}%
+            </FitText>
+            <FitText
+              className="font-mono text-xs font-bold mt-1.5 opacity-85"
+              minFontSizePx={8.5}
+              maxFontSizePx={12}
+              title={
+                copy.mode === 'roast'
+                  ? copy.winTileFooter
+                  : `Best streak: ${peaks.longestStreakDays} ${peaks.longestStreakDays === 1 ? 'day' : 'days'}`
+              }
+            >
+              {copy.mode === 'roast'
+                ? copy.winTileFooter
+                : `Best streak: ${peaks.longestStreakDays} ${peaks.longestStreakDays === 1 ? 'day' : 'days'}`}
+            </FitText>
           </div>
-          <div className="flex items-center gap-1.5 mt-4">
-            {Array.from({ length: 7 }, (_, i) => (
-              <div
-                key={i}
-                style={{
-                  backgroundColor: '#0A0A0A',
-                  opacity: i < Math.min(7, Math.max(1, peaks.longestStreakDays)) ? 1 : 0.25,
-                }}
-                className="flex-1 h-5 rounded-[6px]"
-              />
-            ))}
+          <div className="flex items-center gap-1.5 mt-4" data-testid="pop-streak-pips">
+            {Array.from({ length: 7 }, (_, i) => {
+              const filled = i < Math.min(7, Math.max(0, peaks.longestStreakDays));
+              return (
+                <div
+                  key={i}
+                  data-filled={filled ? 'true' : 'false'}
+                  style={{
+                    backgroundColor: theme.redText,
+                    opacity: filled ? 1 : 0.25,
+                  }}
+                  className="flex-1 h-5 rounded-[6px]"
+                />
+              );
+            })}
           </div>
         </div>
       </div>
 
       {/* Middle Row: 3 color-blocked tiles */}
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div
           style={{ backgroundColor: theme.lavBg, color: theme.lavText }}
-          className="rounded-[22px] p-4 flex flex-col justify-between min-h-[120px]"
+          className="cq-tile rounded-[22px] p-3 sm:p-4 flex flex-col justify-between min-h-[110px] min-w-0 overflow-hidden"
         >
-          <div className="font-mono text-[10px] font-bold uppercase tracking-wider opacity-80">
+          <FitText
+            className="font-mono text-[10px] font-bold uppercase tracking-wider opacity-80"
+            minFontSizePx={8}
+            maxFontSizePx={10}
+          >
             PEAK ELO
-          </div>
-          <div className="font-display font-extrabold text-xl sm:text-2xl leading-tight">
-            {stats.peakRating > 0 ? stats.peakRating.toLocaleString() : '—'}
-          </div>
+          </FitText>
+          <FitText
+            className="font-display font-extrabold cq-stat-md leading-tight"
+            minFontSizePx={12}
+            maxFontSizePx={26}
+          >
+            {stats.peakRating > 0 ? stats.peakRating.toLocaleString('en-US') : '—'}
+          </FitText>
         </div>
 
         <div
           style={{ backgroundColor: theme.amberBg, color: theme.amberText }}
-          className="rounded-[22px] p-4 flex flex-col justify-between min-h-[120px]"
+          className="cq-tile rounded-[22px] p-3 sm:p-4 flex flex-col justify-between min-h-[110px] min-w-0 overflow-hidden"
         >
-          <div className="font-mono text-[10px] font-bold uppercase tracking-wider opacity-80">
+          <FitText
+            className="font-mono text-[10px] font-bold uppercase tracking-wider opacity-80"
+            minFontSizePx={8}
+            maxFontSizePx={10}
+          >
             MOVES
-          </div>
-          <div className="font-display font-extrabold text-2xl sm:text-3xl leading-tight">
+          </FitText>
+          <FitText
+            className="font-display font-extrabold cq-stat-md leading-tight"
+            minFontSizePx={12}
+            maxFontSizePx={28}
+          >
             {formatCompactMoves(stats.totalMoves)}
-          </div>
+          </FitText>
         </div>
 
         <div
           data-testid="bento-spotlight-tile"
           style={{ backgroundColor: theme.cobaltBg, color: theme.cobaltText }}
-          className="rounded-[22px] p-4 flex flex-col justify-between min-h-[120px] relative overflow-hidden"
+          className="cq-tile rounded-[22px] p-3 sm:p-4 flex flex-col justify-between min-h-[110px] min-w-0 relative overflow-hidden"
         >
-          <div className="flex items-start justify-between gap-1">
-            <span className="font-mono text-[10px] font-bold uppercase tracking-wider opacity-90">
-              {spotlightData.label}
-            </span>
-            <span aria-hidden="true" className="text-lg leading-none">
+          <div className="flex items-start justify-between gap-1 min-w-0">
+            <div className="min-w-0 flex-1">
+              <FitText
+                className="font-mono text-[10px] font-bold uppercase tracking-wider opacity-90"
+                minFontSizePx={7.5}
+                maxFontSizePx={10}
+                title={spotlightData.label}
+              >
+                {spotlightData.label}
+              </FitText>
+            </div>
+            <span aria-hidden="true" className="text-base leading-none shrink-0">
               ✦
             </span>
           </div>
-          <div className="font-display font-extrabold text-xl sm:text-2xl leading-tight truncate">
+          <FitText
+            className="font-display font-extrabold cq-stat-md leading-tight"
+            minFontSizePx={12}
+            maxFontSizePx={26}
+          >
             {spotlightData.value}
-          </div>
+          </FitText>
         </div>
       </div>
 
@@ -280,7 +373,7 @@ export function PopBentoCard(props: LayoutCardProps) {
       <div className="space-y-2 pt-1">
         <div className="flex items-center justify-between font-mono text-[11px] font-bold uppercase tracking-widest text-neutral-300">
           <span>OPENINGS</span>
-          <span aria-hidden="true">♞</span>
+          <KnightIcon className="w-3.5 h-3.5" />
         </div>
         <div className="w-full h-4 flex rounded-full overflow-hidden bg-neutral-900">
           {stats.openings.slice(0, 5).map((op, i) => (
@@ -312,14 +405,22 @@ export function PopBentoCard(props: LayoutCardProps) {
       <div
         data-testid="bento-editorial-banner"
         style={{ borderColor: 'rgba(255,255,255,0.72)' }}
-        className="rounded-[16px] border-[1.5px] px-4 py-3 flex items-center justify-between gap-3"
+        className="rounded-[16px] border-[1.5px] px-4 py-3 flex items-center justify-between gap-3 min-w-0 overflow-hidden"
       >
-        <span className="font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-neutral-300">
+        <span className="font-mono text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.2em] text-neutral-300 shrink-0">
           {copy.bannerLabel}
         </span>
-        <span className="font-display font-extrabold text-xl sm:text-2xl text-white text-right truncate">
-          {copy.archetypeTitle}
-        </span>
+        <div className="min-w-0 flex-1">
+          <FitText
+            as="span"
+            className="font-display font-extrabold text-xl sm:text-2xl text-white"
+            align="right"
+            minFontSizePx={12}
+            maxFontSizePx={24}
+          >
+            {copy.archetypeTitle}
+          </FitText>
+        </div>
       </div>
 
       {/* Heatmap */}
@@ -331,7 +432,7 @@ export function PopBentoCard(props: LayoutCardProps) {
       <div className="flex items-center justify-between pt-1 font-mono text-xs text-neutral-200">
         <span className="inline-flex items-center gap-2 font-bold">
           <span className="w-4 h-4 rounded-[4px] bg-white inline-block" />
-          chesswrapped.com
+          {SITE_DOMAIN}
         </span>
         <span className="tracking-widest opacity-80">WRAPPED {stats.year}</span>
       </div>
@@ -346,6 +447,7 @@ export function HeroGridCard(props: LayoutCardProps) {
   const handlesText = formatHandlesText(stats);
   const accentBg = theme.accentTileBg ?? theme.limeBg;
   const accentFg = theme.accentTileText ?? theme.limeText;
+  const isDemo = isDemoStats(stats);
   const secondaryOpenings = stats.openings
     .slice(1, 5)
     .map((o) => o.name.toUpperCase())
@@ -384,23 +486,32 @@ export function HeroGridCard(props: LayoutCardProps) {
           />
           <span className="font-mono text-xs sm:text-sm font-bold truncate">{handlesText}</span>
         </div>
-        <span className="font-mono text-xs sm:text-sm font-bold opacity-85">{stats.year}</span>
+        <div className="flex items-center gap-2 shrink-0">
+          {isDemo && <DemoSnapshotBadge theme={theme} />}
+          <span className="font-mono text-xs sm:text-sm font-bold opacity-85">{stats.year}</span>
+        </div>
       </div>
 
       {/* Hero Statement */}
-      <div className="space-y-1">
+      <div className="cq-tile space-y-1 min-w-0 overflow-hidden">
         <div className="font-display font-bold text-xl sm:text-2xl leading-tight">
           This year I played
         </div>
-        <div
+        <FitText
           style={{ color: accentBg }}
-          className="font-display font-extrabold text-6xl sm:text-7xl leading-[0.95] tracking-tight"
+          className="font-display font-extrabold cq-stat-hero leading-[0.95] tracking-tight"
+          minFontSizePx={24}
+          maxFontSizePx={72}
         >
-          {stats.totalGames.toLocaleString()}
-        </div>
-        <div className="font-display font-bold text-xl sm:text-2xl leading-tight">
+          {stats.totalGames.toLocaleString('en-US')}
+        </FitText>
+        <FitText
+          className="font-display font-bold text-xl sm:text-2xl leading-tight"
+          minFontSizePx={12}
+          maxFontSizePx={24}
+        >
           games. {formatPeakBadgeText(stats)}.
-        </div>
+        </FitText>
       </div>
 
       {/* 2x3 Alternating Grid (Diagonal corners filled) */}
@@ -420,20 +531,28 @@ export function HeroGridCard(props: LayoutCardProps) {
                     border: `1.5px solid ${theme.border}`,
                   }
             }
-            className="rounded-[18px] p-4 min-h-[86px] flex flex-col justify-between"
+            className="cq-tile rounded-[18px] p-3 sm:p-4 min-h-[86px] flex flex-col justify-between min-w-0 overflow-hidden"
           >
-            <div
+            <FitText
               style={{
                 color: item.filled ? accentFg : theme.muted,
                 opacity: item.filled ? 0.78 : 1,
               }}
               className="font-mono text-[10px] font-bold uppercase tracking-widest"
+              minFontSizePx={7.5}
+              maxFontSizePx={10}
+              title={item.label}
             >
               {item.label}
-            </div>
-            <div className="font-display font-extrabold text-lg sm:text-xl leading-tight truncate mt-1">
+            </FitText>
+            <FitText
+              className="font-display font-extrabold cq-stat-md leading-tight mt-1"
+              minFontSizePx={11}
+              maxFontSizePx={20}
+              title={item.value}
+            >
               {item.value}
-            </div>
+            </FitText>
           </div>
         ))}
       </div>
@@ -458,7 +577,7 @@ export function HeroGridCard(props: LayoutCardProps) {
             style={{ backgroundColor: theme.text }}
             className="w-4 h-4 rounded-[4px] inline-block"
           />
-          chesswrapped.com
+          {SITE_DOMAIN}
         </span>
         <span className="tracking-widest opacity-80">WRAPPED {stats.year}</span>
       </div>
@@ -472,6 +591,7 @@ export function EditorialPosterCard(props: LayoutCardProps) {
   const peaks = derivePeakMoments(stats);
   const handlesText = formatHandlesText(stats);
   const ruleColor = theme.dividerColor ?? theme.text;
+  const isDemo = isDemoStats(stats);
 
   return (
     <div
@@ -485,8 +605,8 @@ export function EditorialPosterCard(props: LayoutCardProps) {
       className="w-full rounded-[28px] p-5 sm:p-7 space-y-5 transition-colors duration-200"
     >
       {/* Header */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3.5 min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3.5 min-w-0 flex-1">
           <AvatarBlock
             stats={stats}
             theme={theme}
@@ -495,31 +615,38 @@ export function EditorialPosterCard(props: LayoutCardProps) {
             sizeClass="w-16 h-16"
             radiusClass="rounded-[18px]"
           />
-          <div className="min-w-0">
-            <div className="font-display font-extrabold text-3xl sm:text-4xl leading-none tracking-tight">
+          <div className="min-w-0 flex-1">
+            <FitText
+              className="font-display font-extrabold text-3xl sm:text-4xl leading-none tracking-tight"
+              minFontSizePx={18}
+              maxFontSizePx={36}
+            >
               My {stats.year}
-            </div>
+            </FitText>
             <div className="font-mono text-xs sm:text-sm font-bold mt-1 truncate">
               {handlesText}
             </div>
           </div>
         </div>
-        <span
-          style={{
-            backgroundColor: theme.pillBadgeBg ?? '#0A0A0A',
-            color: theme.pillBadgeText ?? '#FFFFFF',
-          }}
-          className="px-3.5 py-1.5 rounded-full font-mono text-xs font-bold shrink-0"
-        >
-          {stats.peakRating > 0 ? `Peak ${stats.peakRating.toLocaleString()}` : 'Unrated'}
-        </span>
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {isDemo && <DemoSnapshotBadge theme={theme} pill />}
+          <span
+            style={{
+              backgroundColor: theme.pillBadgeBg ?? '#0A0A0A',
+              color: theme.pillBadgeText ?? '#FFFFFF',
+            }}
+            className="px-3.5 py-1.5 rounded-full font-mono text-xs font-bold shrink-0"
+          >
+            {stats.peakRating > 0 ? `Peak ${stats.peakRating.toLocaleString('en-US')}` : 'Unrated'}
+          </span>
+        </div>
       </div>
 
       {/* Top Heatmap Band */}
       <HeatmapStrip stats={stats} theme={theme} />
 
       {/* 2-Column Editorial Split (no card boxes) */}
-      <div className="grid grid-cols-2 gap-6 pt-1">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6 pt-1">
         <div className="space-y-2">
           <div
             style={{ color: theme.muted }}
@@ -577,37 +704,62 @@ export function EditorialPosterCard(props: LayoutCardProps) {
       <div className="pt-1">
         <div
           style={{ borderColor: ruleColor }}
-          className="border-t-[1.5px] py-3 flex items-center justify-between gap-3"
+          className="border-t-[1.5px] py-3 flex items-center justify-between gap-3 min-w-0 overflow-hidden"
         >
-          <span className="font-mono text-xs font-bold uppercase tracking-widest">
+          <span className="font-mono text-xs font-bold uppercase tracking-widest shrink-0">
             GAMES PLAYED
           </span>
-          <span className="font-display font-extrabold text-4xl sm:text-5xl leading-none tracking-tight">
-            {stats.totalGames.toLocaleString()}
-          </span>
+          <div className="min-w-0 flex-1 cq-tile">
+            <FitText
+              as="span"
+              className="font-display font-extrabold cq-stat-rule leading-none tracking-tight"
+              align="right"
+              minFontSizePx={16}
+              maxFontSizePx={48}
+            >
+              {stats.totalGames.toLocaleString('en-US')}
+            </FitText>
+          </div>
         </div>
         <div
           style={{ borderColor: ruleColor }}
-          className="border-t-[1.5px] py-3 flex items-center justify-between gap-3"
+          className="border-t-[1.5px] py-3 flex items-center justify-between gap-3 min-w-0 overflow-hidden"
         >
-          <span className="font-mono text-xs font-bold uppercase tracking-widest">
+          <span className="font-mono text-xs font-bold uppercase tracking-widest shrink-0">
             {copy.winTileLabel}
           </span>
-          <span className="font-display font-extrabold text-4xl sm:text-5xl leading-none tracking-tight">
-            {stats.winRate}%
-          </span>
+          <div className="min-w-0 flex-1 cq-tile">
+            <FitText
+              as="span"
+              className="font-display font-extrabold cq-stat-rule leading-none tracking-tight"
+              align="right"
+              minFontSizePx={16}
+              maxFontSizePx={48}
+            >
+              {stats.winRate}%
+            </FitText>
+          </div>
         </div>
         <div
           data-testid="bento-spotlight-tile"
           style={{ borderColor: ruleColor }}
-          className="border-t-[1.5px] py-3 flex items-center justify-between gap-3"
+          className="border-t-[1.5px] py-3 flex items-center justify-between gap-3 min-w-0 overflow-hidden"
         >
-          <span className="font-mono text-xs font-bold uppercase tracking-widest">
+          <span className="font-mono text-xs font-bold uppercase tracking-widest shrink-0">
             {spotlightData.label}
           </span>
-          <span className="font-display font-extrabold text-4xl sm:text-5xl leading-none tracking-tight truncate">
-            {spotlightData.value}
-          </span>
+          <div className="min-w-0 flex-1 cq-tile">
+            <FitText
+              as="span"
+              className="font-display font-extrabold cq-stat-rule leading-none tracking-tight"
+              align="right"
+              minFontSizePx={16}
+              maxFontSizePx={48}
+              title={spotlightData.value}
+            >
+              {spotlightData.value}
+            </FitText>
+          </div>
         </div>
       </div>
 
@@ -618,7 +770,7 @@ export function EditorialPosterCard(props: LayoutCardProps) {
             style={{ backgroundColor: theme.text }}
             className="w-4 h-4 rounded-[4px] inline-block"
           />
-          chesswrapped.com
+          {SITE_DOMAIN}
         </span>
         <span className="tracking-widest opacity-80">WRAPPED {stats.year}</span>
       </div>
@@ -632,17 +784,18 @@ export function CarbonGlassCard(props: LayoutCardProps) {
   const peaks = derivePeakMoments(stats);
   const handlesText = formatHandlesText(stats);
   const dotColor = theme.statusDotColor ?? '#38E176';
+  const isDemo = isDemoStats(stats);
 
   const tiles = [
     {
       label: 'Peak rating',
       value:
         stats.peakRating > 0
-          ? `${stats.peakRating.toLocaleString()} ${stats.peakFormat}`
+          ? `${stats.peakRating.toLocaleString('en-US')} ${stats.peakFormat}`
           : 'Unrated',
     },
     { label: 'Longest streak', value: `${peaks.longestStreakDays} days` },
-    { label: 'Total games', value: stats.totalGames.toLocaleString() },
+    { label: 'Total games', value: stats.totalGames.toLocaleString('en-US') },
     { label: 'Most active month', value: peaks.bestMonth },
     { label: 'Most active day', value: peaks.bestDay },
     { label: spotlightData.label, value: spotlightData.value },
@@ -666,23 +819,31 @@ export function CarbonGlassCard(props: LayoutCardProps) {
       className="w-full rounded-[28px] border p-5 sm:p-6 space-y-4 transition-colors duration-200"
     >
       {/* Header with circular avatar */}
-      <div className="flex items-center gap-4">
-        <AvatarBlock
-          stats={stats}
-          theme={theme}
-          showAvatarImg={showAvatarImg}
-          onAvatarError={onAvatarError}
-          sizeClass="w-16 h-16 ring-1 ring-white/20"
-          radiusClass="rounded-full"
-        />
-        <div className="min-w-0">
-          <div className="font-sans font-bold text-2xl sm:text-3xl leading-tight truncate">
-            {handlesText}
-          </div>
-          <div style={{ color: theme.muted }} className="font-sans text-sm">
-            {stats.year} Year in Chess
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-4 min-w-0">
+          <AvatarBlock
+            stats={stats}
+            theme={theme}
+            showAvatarImg={showAvatarImg}
+            onAvatarError={onAvatarError}
+            sizeClass="w-16 h-16 ring-1 ring-white/20"
+            radiusClass="rounded-full"
+          />
+          <div className="min-w-0 flex-1">
+            <FitText
+              className="font-sans font-bold text-2xl sm:text-3xl leading-tight"
+              minFontSizePx={14}
+              maxFontSizePx={30}
+              title={handlesText}
+            >
+              {handlesText}
+            </FitText>
+            <div style={{ color: theme.muted }} className="font-sans text-sm">
+              {stats.year} Year in Chess
+            </div>
           </div>
         </div>
+        {isDemo && <DemoSnapshotBadge theme={theme} pill />}
       </div>
 
       {/* Full-width Heatmap Glass Card */}
@@ -695,8 +856,8 @@ export function CarbonGlassCard(props: LayoutCardProps) {
       >
         <HeatmapStrip stats={stats} theme={theme} cellRadius="3px" />
         <div style={{ color: theme.muted }} className="font-sans text-xs">
-          {formatCompactMoves(stats.totalMoves)} moves across {stats.totalGames.toLocaleString()}{' '}
-          games in {stats.year}
+          {formatCompactMoves(stats.totalMoves)} moves across{' '}
+          {stats.totalGames.toLocaleString('en-US')} games in {stats.year}
         </div>
       </div>
 
@@ -712,10 +873,10 @@ export function CarbonGlassCard(props: LayoutCardProps) {
               backgroundColor: 'rgba(20,24,22,0.88)',
               borderColor: 'rgba(255,255,255,0.09)',
             }}
-            className="rounded-[18px] border p-4 space-y-1.5"
+            className="cq-tile rounded-[18px] border p-3 sm:p-4 space-y-1.5 min-w-0 overflow-hidden"
           >
             <div
-              className="flex items-center gap-2 font-sans text-xs"
+              className="flex items-center gap-2 font-sans text-xs min-w-0"
               style={{ color: theme.muted }}
             >
               <span
@@ -724,19 +885,24 @@ export function CarbonGlassCard(props: LayoutCardProps) {
               />
               <span className="truncate">{tile.label}</span>
             </div>
-            <div className="font-sans font-bold text-xl sm:text-2xl text-white leading-tight truncate">
+            <FitText
+              className="font-sans font-bold text-xl sm:text-2xl text-white leading-tight"
+              minFontSizePx={11}
+              maxFontSizePx={24}
+              title={tile.value}
+            >
               {tile.value}
-            </div>
+            </FitText>
           </div>
         ))}
       </div>
 
       {/* Footer */}
       <div
-        style={{ color: '#7E8A85' }}
+        style={{ color: theme.muted }}
         className="flex items-center justify-between font-sans text-xs pt-1"
       >
-        <span>chesswrapped.com</span>
+        <span>{SITE_DOMAIN}</span>
         <span>Chess Wrapped {stats.year}</span>
       </div>
     </div>

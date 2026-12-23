@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
+import { DEFAULT_MAX_GAMES } from '../config/constants.js';
+import { SITE_DISPLAY_HOST } from '../config/site.js';
+import { LEGENDS_SNAPSHOT } from '../data/legendsSnapshot.js';
 import { exportBentoPng, triggerPngDownload } from '../export/bentoCanvasExporter.js';
 import { THEME_ORDER, THEMES } from '../themes/tokens.js';
 import type {
   ChessWrappedStats,
   CopyMode,
+  LegendId,
   PreviewRatio,
   SpotlightMetricId,
   ThemeId,
@@ -14,6 +18,15 @@ import { sfx } from '../utils/sfx.js';
 import { copyShareLink, isWebShareSupported, shareWrappedCard } from '../utils/share.js';
 import { buildShareableWrappedUrl, syncUrlSearchParams } from '../utils/urlParams.js';
 import { BentoCard } from './BentoCard.js';
+import { FitText } from './FitText.js';
+import {
+  CheckIcon,
+  DownloadIcon,
+  ExternalLinkIcon,
+  LinkIcon,
+  RefreshIcon,
+  SwordsIcon,
+} from './Icons.js';
 import { QrCodeSvg } from './QrCodeSvg.js';
 
 export interface BentoPreviewProps {
@@ -32,6 +45,25 @@ interface InlineStatus {
   tone: 'lime' | 'red' | 'amber';
 }
 
+function resolveLegendIdForStats(stats: ChessWrappedStats): LegendId | null {
+  if (!stats.isLegend) return null;
+  const statsWithId = stats as ChessWrappedStats & { id?: string };
+  if (typeof statsWithId.id === 'string') {
+    const byId = LEGENDS_SNAPSHOT.legends.find((entry) => entry.id === statsWithId.id);
+    if (byId) return byId.id;
+  }
+  const nameLower = stats.displayName.trim().toLowerCase();
+  const ccLower = stats.chessComHandle.trim().toLowerCase();
+  const liLower = stats.lichessHandle.trim().toLowerCase();
+  const matched = LEGENDS_SNAPSHOT.legends.find(
+    (entry) =>
+      entry.stats.displayName.toLowerCase() === nameLower ||
+      (ccLower && entry.stats.chessComHandle.toLowerCase() === ccLower) ||
+      (liLower && entry.stats.lichessHandle.toLowerCase() === liLower),
+  );
+  return matched?.id ?? null;
+}
+
 export function BentoPreview({
   stats,
   themeId,
@@ -45,9 +77,10 @@ export function BentoPreview({
   const [previewRatio, setPreviewRatio] = useState<PreviewRatio>('1:1');
   const [copyMode, setCopyMode] = useState<CopyMode>('roast');
   const [spotlight, setSpotlight] = useState<SpotlightMetricId>('flags_upset');
-  const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [exportingAction, setExportingAction] = useState<'1:1' | '9:16' | 'share' | null>(null);
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
   const [inlineStatus, setInlineStatus] = useState<InlineStatus | null>(null);
+  const isExporting = exportingAction !== null;
 
   const exportingRef = useRef<boolean>(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -65,11 +98,13 @@ export function BentoPreview({
   }, []);
 
   const theme = THEMES[themeId];
+  const legendId = resolveLegendIdForStats(stats);
   const copy = getBentoCopyConfig(stats, copyMode);
   const qrColors = getQrThemeColors(theme);
   const shareUrl = buildShareableWrappedUrl({
     cc: activeHandles?.cc,
     li: activeHandles?.li,
+    legend: legendId,
     y: stats.year,
     theme: themeId,
     fallbackCc: stats.chessComHandle,
@@ -95,6 +130,7 @@ export function BentoPreview({
     syncUrlSearchParams({
       cc: handles.cc,
       li: handles.li,
+      legend: legendId,
       y: stats.year,
       theme: nextTheme,
     });
@@ -119,7 +155,7 @@ export function BentoPreview({
   const handleExportPng = async (ratio: PreviewRatio) => {
     if (exportingRef.current || isExporting) return;
     exportingRef.current = true;
-    setIsExporting(true);
+    setExportingAction(ratio);
 
     try {
       const result = await exportBentoPng({
@@ -144,7 +180,7 @@ export function BentoPreview({
     } finally {
       exportingRef.current = false;
       if (!unmountedRef.current) {
-        setIsExporting(false);
+        setExportingAction(null);
       }
     }
   };
@@ -173,7 +209,7 @@ export function BentoPreview({
   const handleWebShare = async () => {
     if (exportingRef.current || isExporting) return;
     exportingRef.current = true;
-    setIsExporting(true);
+    setExportingAction('share');
 
     try {
       const result = await exportBentoPng({
@@ -188,7 +224,7 @@ export function BentoPreview({
       const shareResult = await shareWrappedCard({
         file,
         title: `${stats.displayName} — Chess Wrapped ${stats.year}`,
-        text: `${copy.archetypeTitle} • ${stats.totalGames.toLocaleString()} games in ${stats.year}`,
+        text: `${copy.archetypeTitle} • ${stats.totalGames.toLocaleString('en-US')} games in ${stats.year}`,
         url: shareUrl,
       });
 
@@ -213,7 +249,7 @@ export function BentoPreview({
     } finally {
       exportingRef.current = false;
       if (!unmountedRef.current) {
-        setIsExporting(false);
+        setExportingAction(null);
       }
     }
   };
@@ -252,11 +288,22 @@ export function BentoPreview({
       data-theme={theme.id}
       className="max-w-6xl mx-auto animate-slide-in"
     >
+      {stats.truncated && (
+        <div
+          data-testid="truncation-warning-banner"
+          role="status"
+          className="mb-4 px-4 py-2.5 bg-blitzamber/15 border-2 border-blitzamber text-blitzamber font-mono text-xs font-bold uppercase tracking-wider rounded-sm text-center"
+        >
+          ARCHIVE CAPPED: SUMMARY COMPUTED FROM YOUR{' '}
+          {(stats.truncationLimit ?? DEFAULT_MAX_GAMES).toLocaleString('en-US')} MOST RECENT{' '}
+          {stats.year} GAMES
+        </div>
+      )}
       {/* 2-Column Studio Split: Bento Card LEFT, Theme Picker & Controls RIGHT (md+) */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-6 lg:gap-8 items-start">
         {/* Left Column: Live Bento Card / 9:16 Story Frame */}
-        <div className="md:col-span-7 lg:col-span-8 flex justify-center">
-          <div className="w-full max-w-[660px]">
+        <div className="md:col-span-7 lg:col-span-8 flex justify-center min-w-0">
+          <div className="w-full max-w-[660px] min-w-0">
             {previewRatio === '9:16' ? (
               <div
                 data-testid="bento-story-frame"
@@ -273,10 +320,16 @@ export function BentoPreview({
                   <div className="font-mono text-xs uppercase tracking-[0.25em] opacity-80 mb-1.5">
                     MY {stats.year} IN 64 SQUARES
                   </div>
-                  <div className="overflow-visible">
-                    <div className="font-serif italic text-4xl sm:text-5xl leading-none pr-2">
+                  <div className="min-w-0 overflow-hidden">
+                    <FitText
+                      className="font-serif italic text-4xl sm:text-5xl leading-none"
+                      align="center"
+                      minFontSizePx={18}
+                      maxFontSizePx={48}
+                      italicPadPx={8}
+                    >
                       {copy.archetypeTitle}
-                    </div>
+                    </FitText>
                   </div>
                   <p
                     style={{ color: theme.muted }}
@@ -299,7 +352,7 @@ export function BentoPreview({
                 <div className="pt-5 pb-1 flex items-center justify-between gap-4 px-1">
                   <div className="min-w-0 flex-1">
                     <div className="font-mono text-xs font-bold uppercase tracking-widest">
-                      CHESSWRAPPED.COM
+                      {SITE_DISPLAY_HOST}
                     </div>
                     <div className="font-mono text-[10px] opacity-75 uppercase mt-0.5">
                       ZERO LOGIN • CHESS.COM + LICHESS
@@ -379,7 +432,7 @@ export function BentoPreview({
             </div>
 
             {/* Ratio & Tone */}
-            <div className="grid grid-cols-2 gap-2 pt-3 border-t border-neutral-800">
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5 pt-3 border-t border-neutral-800">
               <div className="space-y-1.5">
                 <span className="font-mono text-[10px] text-neutral-400 uppercase tracking-widest block">
                   Format
@@ -434,7 +487,7 @@ export function BentoPreview({
                     onClick={() => handleCopyModeSelect('roast')}
                     className={`flex-1 px-2 py-1.5 font-mono text-[10px] font-bold uppercase rounded-sm transition-colors cursor-pointer ${
                       copyMode === 'roast'
-                        ? 'bg-flagred text-ivory'
+                        ? 'bg-flagred text-pitch'
                         : 'text-neutral-400 hover:text-ivory'
                     }`}
                   >
@@ -508,9 +561,16 @@ export function BentoPreview({
               data-testid="download-png-1-1-btn"
               disabled={isExporting}
               onClick={() => void handleExportPng('1:1')}
-              className="w-full px-4 py-3 bg-limeclock text-pitch font-mono text-xs font-bold uppercase tracking-wider rounded-sm brutal-btn cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+              className="w-full px-4 py-3 bg-limeclock text-pitch font-mono text-xs font-bold uppercase tracking-wider rounded-sm brutal-btn cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5"
             >
-              {isExporting ? 'Exporting…' : '⬇ Download 1:1 PNG (1080×1080)'}
+              {exportingAction === '1:1' ? (
+                'Exporting…'
+              ) : (
+                <>
+                  <DownloadIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>Download 1:1 PNG (1080×1080)</span>
+                </>
+              )}
             </button>
 
             <button
@@ -518,9 +578,16 @@ export function BentoPreview({
               data-testid="download-png-9-16-btn"
               disabled={isExporting}
               onClick={() => void handleExportPng('9:16')}
-              className="w-full px-4 py-3 bg-cobalt text-ivory font-mono text-xs font-bold uppercase tracking-wider rounded-sm brutal-btn cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+              className="w-full px-4 py-3 bg-cobalt text-ivory font-mono text-xs font-bold uppercase tracking-wider rounded-sm brutal-btn cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5"
             >
-              {isExporting ? 'Exporting…' : '⬇ Download 9:16 Story PNG (1080×1920)'}
+              {exportingAction === '9:16' ? (
+                'Exporting…'
+              ) : (
+                <>
+                  <DownloadIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>Download 9:16 Story PNG (1080×1920)</span>
+                </>
+              )}
             </button>
 
             <div className={`grid gap-2 ${webShareAvailable ? 'grid-cols-2' : 'grid-cols-1'}`}>
@@ -528,9 +595,20 @@ export function BentoPreview({
                 type="button"
                 data-testid="copy-share-link-btn"
                 onClick={() => void handleCopyLink()}
-                className="px-3 py-2.5 bg-neutral-900 border-2 border-ivory hover:border-limeclock text-ivory font-mono text-[11px] font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer"
+                className="px-3 py-2.5 bg-neutral-900 border-2 border-ivory hover:border-limeclock text-ivory font-mono text-[11px] font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5"
               >
-                {copiedLink ? '✓ Link Copied' : '🔗 Copy Share Link'}
+                {copiedLink ? (
+                  <>
+                    <CheckIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span className="sr-only">✓ </span>
+                    <span>Link Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <LinkIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span>Copy Share Link</span>
+                  </>
+                )}
               </button>
 
               {webShareAvailable && (
@@ -539,9 +617,16 @@ export function BentoPreview({
                   data-testid="web-share-btn"
                   disabled={isExporting}
                   onClick={() => void handleWebShare()}
-                  className="px-3 py-2.5 bg-blitzamber text-pitch font-mono text-[11px] font-bold uppercase tracking-wider rounded-sm brutal-btn cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="px-3 py-2.5 bg-blitzamber text-pitch font-mono text-[11px] font-bold uppercase tracking-wider rounded-sm brutal-btn cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5"
                 >
-                  {isExporting ? 'Sharing…' : '↗ Share Card'}
+                  {exportingAction === 'share' ? (
+                    'Sharing…'
+                  ) : (
+                    <>
+                      <ExternalLinkIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span>Share Card</span>
+                    </>
+                  )}
                 </button>
               )}
             </div>
@@ -553,9 +638,10 @@ export function BentoPreview({
               type="button"
               data-testid="compare-rivalry-btn"
               onClick={handleCompareRivalry}
-              className="w-full px-4 py-2.5 bg-neutral-900 border-2 border-neutral-700 hover:border-blitzamber text-ivory font-mono text-xs font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer"
+              className="w-full px-4 py-2.5 bg-neutral-900 border-2 border-neutral-700 hover:border-blitzamber text-ivory font-mono text-xs font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5"
             >
-              ⚔ Compare in Rivalry Mode
+              <SwordsIcon className="w-3.5 h-3.5 shrink-0" />
+              <span>Compare in Rivalry Mode</span>
             </button>
 
             <div className="grid grid-cols-2 gap-2">
@@ -563,9 +649,10 @@ export function BentoPreview({
                 type="button"
                 data-testid="replay-story-btn"
                 onClick={handleReplay}
-                className="px-3 py-2 bg-neutral-900 border-2 border-neutral-700 hover:border-limeclock text-ivory font-mono text-[11px] font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer"
+                className="px-3 py-2 bg-neutral-900 border-2 border-neutral-700 hover:border-limeclock text-ivory font-mono text-[11px] font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5"
               >
-                ↺ Replay 7-Slide Story
+                <RefreshIcon className="w-3.5 h-3.5 shrink-0" />
+                <span>Replay 7-Slide Story</span>
               </button>
 
               <button

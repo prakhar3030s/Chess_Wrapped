@@ -1,3 +1,4 @@
+import { FitText } from '../FitText.js';
 import type { SlideProps } from './Slide1Identity.js';
 
 export function Slide6TiltDiagnosis({ stats }: SlideProps) {
@@ -9,40 +10,56 @@ export function Slide6TiltDiagnosis({ stats }: SlideProps) {
   const hasTiltSpiral = stats.worstTilt.losses >= 2;
 
   return (
-    <div data-testid="slide-6" className="animate-slide-in space-y-5">
+    <div data-testid="slide-6" className="animate-slide-in space-y-5 min-w-0">
       <span className="font-mono text-xs font-bold uppercase tracking-widest text-flagred">
         06 // THE 2 AM TILT DIAGNOSIS
       </span>
 
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4">
         <div
           data-testid="daytime-winrate-card"
-          className="p-4 bg-neutral-900 border-2 border-limeclock rounded-sm"
+          className="cq-tile p-3 sm:p-4 bg-neutral-900 border-2 border-limeclock rounded-sm overflow-hidden"
         >
-          <div className="font-mono text-[10px] uppercase text-neutral-400">
+          <FitText
+            className="font-mono text-[10px] uppercase text-neutral-400"
+            minFontSizePx={7.5}
+            maxFontSizePx={10}
+          >
             DAYTIME (08:00–22:00)
-          </div>
-          <div className="font-display font-extrabold text-3xl sm:text-4xl text-limeclock mt-1">
+          </FitText>
+          <FitText
+            className="font-display font-extrabold cq-stat-md text-limeclock mt-1"
+            minFontSizePx={16}
+            maxFontSizePx={36}
+          >
             {hasDayGames ? `${stats.dayWinRate}%` : '—'}
-          </div>
-          <div className="font-mono text-[11px] text-neutral-400 mt-1">
-            {hasDayGames ? `${stats.dayGames.toLocaleString()} games` : '0 daytime games'}
+          </FitText>
+          <div className="font-mono text-[11px] text-neutral-400 mt-1 truncate">
+            {hasDayGames ? `${stats.dayGames.toLocaleString('en-US')} games` : '0 daytime games'}
           </div>
         </div>
 
         <div
           data-testid="midnight-winrate-card"
-          className="p-4 bg-neutral-900 border-2 border-flagred rounded-sm"
+          className="cq-tile p-3 sm:p-4 bg-neutral-900 border-2 border-flagred rounded-sm overflow-hidden"
         >
-          <div className="font-mono text-[10px] uppercase text-neutral-400">
+          <FitText
+            className="font-mono text-[10px] uppercase text-neutral-400"
+            minFontSizePx={7.5}
+            maxFontSizePx={10}
+          >
             AFTER MIDNIGHT (00:00–05:00)
-          </div>
-          <div className="font-display font-extrabold text-3xl sm:text-4xl text-flagred mt-1">
+          </FitText>
+          <FitText
+            className="font-display font-extrabold cq-stat-md text-flagred mt-1"
+            minFontSizePx={16}
+            maxFontSizePx={36}
+          >
             {hasMidnightGames ? `${stats.midnightWinRate}%` : '—'}
-          </div>
-          <div className="font-mono text-[11px] text-neutral-400 mt-1">
+          </FitText>
+          <div className="font-mono text-[11px] text-neutral-400 mt-1 truncate">
             {hasMidnightGames
-              ? `${stats.midnightGames.toLocaleString()} games`
+              ? `${stats.midnightGames.toLocaleString('en-US')} games`
               : '0 games after midnight'}
           </div>
         </div>
@@ -51,12 +68,12 @@ export function Slide6TiltDiagnosis({ stats }: SlideProps) {
       {hasTiltSpiral ? (
         <div
           data-testid="tilt-alert-box"
-          className="p-5 bg-neutral-950 border-2 border-flagred animate-alert-border rounded-sm space-y-2"
+          className="cq-tile p-4 sm:p-5 bg-neutral-950 border-2 border-flagred animate-alert-border rounded-sm space-y-2 overflow-hidden"
         >
           <div className="font-mono text-xs font-bold uppercase text-flagred tracking-widest">
             ⚠ WORST TILT SPIRAL DETECTED
           </div>
-          <div className="font-display font-extrabold text-2xl sm:text-3xl text-ivory">
+          <div className="font-display font-extrabold text-xl sm:text-3xl text-ivory leading-tight break-words">
             {stats.worstTilt.losses} STRAIGHT LOSSES IN {stats.worstTilt.minutes} MIN
           </div>
           <div className="font-mono text-xs text-neutral-300">
@@ -67,7 +84,7 @@ export function Slide6TiltDiagnosis({ stats }: SlideProps) {
       ) : (
         <div
           data-testid="no-tilt-box"
-          className="p-5 bg-neutral-900 border-2 border-limeclock rounded-sm space-y-1.5"
+          className="p-4 sm:p-5 bg-neutral-900 border-2 border-limeclock rounded-sm space-y-1.5"
         >
           <div className="font-mono text-xs font-bold uppercase text-limeclock tracking-widest">
             TILT TELEMETRY CLEAR
@@ -84,9 +101,9 @@ export function Slide6TiltDiagnosis({ stats }: SlideProps) {
       {/* One More Game Requeue Stat */}
       <div
         data-testid="one-more-game-stat"
-        className="p-4 bg-neutral-900 border border-neutral-700 rounded-sm flex items-center justify-between gap-4"
+        className="p-4 bg-neutral-900 border border-neutral-700 rounded-sm flex items-center justify-between gap-4 min-w-0 overflow-hidden"
       >
-        <div>
+        <div className="min-w-0 flex-1">
           <div className="font-mono text-[10px] font-bold uppercase text-blitzamber tracking-wider">
             &ldquo;ONE MORE GAME&rdquo; INSTANT REQUEUE
           </div>
@@ -99,7 +116,7 @@ export function Slide6TiltDiagnosis({ stats }: SlideProps) {
             {stats.oneMoreGamePct}%
           </div>
           <div className="font-mono text-[11px] text-neutral-400">
-            {stats.oneMoreGameCount.toLocaleString()} games &lt; 60s
+            {stats.oneMoreGameCount.toLocaleString('en-US')} games &lt; 60s
           </div>
         </div>
       </div>

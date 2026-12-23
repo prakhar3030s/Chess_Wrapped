@@ -79,8 +79,31 @@ export function verifyThemeContrast(theme: ThemeTokens): ThemeContrastReport {
     checkPair('amberText / amberBg', theme.amberText, theme.amberBg, 4.5),
     checkPair('cobaltText / cobaltBg', theme.cobaltText, theme.cobaltBg, 4.5),
     checkPair('bannerText / bannerBg', theme.bannerText, theme.bannerBg, 4.5),
+    checkPair(
+      'bannerLabelColor / bannerBg',
+      theme.bannerLabelColor ?? theme.bannerText,
+      theme.bannerBg,
+      4.5,
+    ),
     checkPair('outerBorder / bg', theme.outerBorder, theme.bg, 3.0),
   ];
+
+  if (theme.accentTileBg && theme.accentTileText) {
+    pairs.push(
+      checkPair('accentTileText / accentTileBg', theme.accentTileText, theme.accentTileBg, 4.5),
+    );
+  }
+  if (theme.accentTileBg) {
+    pairs.push(checkPair('accentTileBg / bg', theme.accentTileBg, theme.bg, 3.0));
+  }
+  if (theme.pillBadgeBg && theme.pillBadgeText) {
+    pairs.push(
+      checkPair('pillBadgeText / pillBadgeBg', theme.pillBadgeText, theme.pillBadgeBg, 4.5),
+    );
+  }
+  if (theme.qrFgColor && theme.qrBgColor) {
+    pairs.push(checkPair('qrFgColor / qrBgColor', theme.qrFgColor, theme.qrBgColor, 4.5));
+  }
 
   return {
     themeId: theme.id,

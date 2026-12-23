@@ -1,3 +1,4 @@
+import { SITE_DISPLAY_HOST } from '../config/site.js';
 import { THEMES } from '../themes/tokens.js';
 import type {
   BentoCopyConfig,
@@ -18,12 +19,13 @@ import {
   getSpotlightTileData,
 } from '../utils/bentoCopy.js';
 import { waitForFontsReady } from '../utils/fonts.js';
-import { generateQrMatrix, getQrThemeColors } from '../utils/qrCode.js';
 import {
   drawCarbonGlassOnCanvas,
+  drawDemoDisclaimerStamp,
   drawEditorialPosterOnCanvas,
   drawHeroGridOnCanvas,
   drawPopBentoOnCanvas,
+  isDemoStats,
 } from './bentoLayoutCanvas.js';
 import {
   computeItalicSerifSafeBounds,
@@ -31,6 +33,12 @@ import {
   truncateCanvasText,
   wrapAndClampCanvasLines,
 } from './canvasGeometry.js';
+import {
+  canvasToPngBlob,
+  drawClippedAvatarImage,
+  drawQrCodeOnCanvas,
+  loadExportAvatarImage,
+} from './canvasShared.js';
 
 export function generateExportFilename(
   displayName: string,
@@ -45,40 +53,6 @@ export function generateExportFilename(
   return `chess-wrapped-${slug}-${year}-${ratio.replace(':', 'x')}.png`;
 }
 
-function dataUrlToPngBlob(dataUrl: string): Blob {
-  const commaIdx = dataUrl.indexOf(',');
-  const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
-  const binary =
-    typeof atob === 'function' ? atob(base64) : Buffer.from(base64, 'base64').toString('binary');
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return new Blob([bytes], { type: 'image/png' });
-}
-
-async function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
-  if (typeof canvas.toBlob === 'function') {
-    const blob = await new Promise<Blob | null>((resolve) => {
-      try {
-        canvas.toBlob((result) => resolve(result), 'image/png');
-      } catch {
-        resolve(null);
-      }
-    });
-    if (blob) {
-      return blob;
-    }
-  }
-
-  if (typeof canvas.toDataURL === 'function') {
-    const dataUrl = canvas.toDataURL('image/png');
-    return dataUrlToPngBlob(dataUrl);
-  }
-
-  throw new Error('Canvas PNG export is unavailable in this environment.');
-}
-
 function drawBentoCardOnCanvas(
   ctx: CanvasRenderingContext2D,
   params: {
@@ -89,9 +63,10 @@ function drawBentoCardOnCanvas(
     offsetX: number;
     offsetY: number;
     cardSize: number;
+    avatarImage?: HTMLImageElement | null;
   },
 ): void {
-  const { stats, theme, copy, options, offsetX, offsetY, cardSize } = params;
+  const { stats, theme, copy, options, offsetX, offsetY, cardSize, avatarImage } = params;
   if (theme.layoutArchetype === 'pop-bento') {
     drawPopBentoOnCanvas(ctx, params);
     return;
@@ -122,19 +97,27 @@ function drawBentoCardOnCanvas(
   ctx.lineWidth = Math.max(2, 4 * s);
   ctx.strokeRect(offsetX + 2 * s, offsetY + 2 * s, cardSize - 4 * s, cardSize - 4 * s);
 
+  if (isDemoStats(stats)) {
+    drawDemoDisclaimerStamp(ctx, theme, offsetX + cardSize / 2, offsetY + 6 * s, s);
+  }
+
   // ================= SLOT 1: HEADER =================
   const monoSize = 56 * s;
   ctx.fillStyle = theme.limeBg;
   ctx.fillRect(x0, y, monoSize, monoSize);
+  if (
+    !avatarImage ||
+    !drawClippedAvatarImage(ctx, avatarImage, x0, y, monoSize, 2 * s, 'rounded-square')
+  ) {
+    ctx.fillStyle = theme.limeText;
+    ctx.font = `800 ${Math.round(24 * s)}px Syne, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(stats.monogram || 'CW', x0 + monoSize / 2, y + monoSize / 2 + 1 * s);
+  }
   ctx.strokeStyle = theme.outerBorder;
   ctx.lineWidth = Math.max(1.5, 3 * s);
   ctx.strokeRect(x0, y, monoSize, monoSize);
-
-  ctx.fillStyle = theme.limeText;
-  ctx.font = `800 ${Math.round(24 * s)}px Syne, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(stats.monogram || 'CW', x0 + monoSize / 2, y + monoSize / 2 + 1 * s);
 
   // Peak ELO Badge (right)
   ctx.textAlign = 'left';
@@ -202,7 +185,7 @@ function drawBentoCardOnCanvas(
   ctx.fillText('GAMES PLAYED', x0 + cardInnerPad, y + 18 * s);
 
   const gamesFit = fitFontSizeToWidth({
-    text: stats.totalGames.toLocaleString(),
+    text: stats.totalGames.toLocaleString('en-US'),
     startFontSize: 56 * s,
     minFontSize: 28 * s,
     maxWidth: halfInnerW,
@@ -312,7 +295,7 @@ function drawBentoCardOnCanvas(
       bg: theme.lavBg,
       fg: theme.lavText,
       lbl: 'PEAK ELO',
-      val: stats.peakRating > 0 ? stats.peakRating.toLocaleString() : 'UNRATED',
+      val: stats.peakRating > 0 ? stats.peakRating.toLocaleString('en-US') : 'UNRATED',
       sub: `${stats.peakFormat.toUpperCase()} • ${stats.peakPlatform === 'lichess' ? 'LICHESS' : 'CHESS.COM'}`,
     },
     {
@@ -320,7 +303,7 @@ function drawBentoCardOnCanvas(
       fg: theme.amberText,
       lbl: 'TOTAL MOVES',
       val: formatCompactMoves(stats.totalMoves),
-      sub: `${stats.avgMoves}/GM • ${stats.pawnKm}KM`,
+      sub: `${stats.avgMoves}/GAME • ${stats.pawnKm}KM`,
     },
     {
       bg: theme.cobaltBg,
@@ -488,7 +471,11 @@ function drawBentoCardOnCanvas(
   ctx.font = `700 ${Math.round(13 * s)}px "JetBrains Mono", monospace`;
   ctx.fillText(`${cols}-WEEK BOARD MATRIX`, x0 + 18 * s, y + 14 * s);
   ctx.textAlign = 'right';
-  ctx.fillText(`${stats.hoursPlayed.toLocaleString()} HRS PLAYED`, x0 + w - 18 * s, y + 14 * s);
+  ctx.fillText(
+    `${stats.hoursPlayed.toLocaleString('en-US')} HRS PLAYED`,
+    x0 + w - 18 * s,
+    y + 14 * s,
+  );
   ctx.textAlign = 'left';
 
   if (cols > 0 && stats.heatmapMatrix.length > 0) {
@@ -540,7 +527,7 @@ function drawBentoCardOnCanvas(
   const footerY = offsetY + cardSize - 34 * s;
   ctx.fillStyle = theme.muted;
   ctx.font = `700 ${Math.round(13 * s)}px "JetBrains Mono", monospace`;
-  ctx.fillText(`CHESSWRAPPED.COM // ${stats.year}`, x0, footerY);
+  ctx.fillText(`${SITE_DISPLAY_HOST} // ${stats.year}`, x0, footerY);
 
   ctx.textAlign = 'right';
   const tzText = truncateCanvasText(
@@ -559,12 +546,17 @@ function drawStoryFrame916(
     theme: ThemeTokens;
     copy: BentoCopyConfig;
     options: ExportPngOptions;
+    avatarImage?: HTMLImageElement | null;
   },
 ): void {
-  const { stats, theme, copy, options } = params;
+  const { stats, theme, copy, options, avatarImage } = params;
 
   ctx.fillStyle = theme.bg;
   ctx.fillRect(0, 0, 1080, 1920);
+
+  if (isDemoStats(stats)) {
+    drawDemoDisclaimerStamp(ctx, theme, 540, 36, 1);
+  }
 
   // Top Header (strictly inside y in [72, 316] <= 320)
   ctx.fillStyle = theme.muted;
@@ -594,7 +586,8 @@ function drawStoryFrame916(
     },
   });
 
-  ctx.fillStyle = theme.id === 'editorial' ? theme.text : theme.bannerText;
+  ctx.fillStyle =
+    theme.bannerText.toLowerCase() === theme.bg.toLowerCase() ? theme.text : theme.bannerText;
   ctx.font = `italic 400 ${Math.round(headerBounds.fontSize)}px "Instrument Serif", serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -624,6 +617,7 @@ function drawStoryFrame916(
     offsetX: 40,
     offsetY: 340,
     cardSize: 1000,
+    avatarImage,
   });
 
   // Bottom Footer (y in [1400, 1840])
@@ -635,7 +629,7 @@ function drawStoryFrame916(
 
   ctx.fillStyle = theme.text;
   ctx.font = '700 28px "JetBrains Mono", monospace';
-  ctx.fillText('CHESSWRAPPED.COM', footerLeftX, 1554);
+  ctx.fillText(SITE_DISPLAY_HOST, footerLeftX, 1554);
 
   ctx.fillStyle = theme.muted;
   ctx.font = '500 18px "JetBrains Mono", monospace';
@@ -650,37 +644,21 @@ function drawStoryFrame916(
   ctx.fillText(clampedUrl, footerLeftX, 1636);
 
   // Scannable Dark-on-Light QR Block (164x164, quietZone = 3, integer module size)
-  const qr = generateQrMatrix(options.shareUrl, 3);
-  const qrColors = getQrThemeColors(theme);
-  const modulePx = Math.max(1, Math.floor(qrSize / qr.totalSize));
-  const qrDrawSize = qr.totalSize * modulePx;
-  const originX = qrX + Math.floor((qrSize - qrDrawSize) / 2);
-  const originY = qrY + Math.floor((qrSize - qrDrawSize) / 2);
-
-  ctx.fillStyle = qrColors.bgColor;
-  ctx.fillRect(qrX, qrY, qrSize, qrSize);
-
-  ctx.fillStyle = qrColors.fgColor;
-  for (let row = 0; row < qr.size; row++) {
-    for (let col = 0; col < qr.size; col++) {
-      if (qr.modules[row][col]) {
-        ctx.fillRect(
-          originX + (col + qr.quietZone) * modulePx,
-          originY + (row + qr.quietZone) * modulePx,
-          modulePx,
-          modulePx,
-        );
-      }
-    }
-  }
-
-  ctx.strokeStyle = theme.outerBorder;
-  ctx.lineWidth = 2;
-  ctx.strokeRect(qrX, qrY, qrSize, qrSize);
+  drawQrCodeOnCanvas(ctx, {
+    url: options.shareUrl,
+    theme,
+    x: qrX,
+    y: qrY,
+    size: qrSize,
+    quietZone: 3,
+  });
 }
 
 export async function exportBentoPng(options: ExportPngOptions): Promise<ExportPngResult> {
-  const fontStatus = await waitForFontsReady(options.fontTimeoutMs ?? 3000);
+  const [fontStatus, avatarImage] = await Promise.all([
+    waitForFontsReady(options.fontTimeoutMs ?? 3000),
+    loadExportAvatarImage(options.stats.avatarUrl),
+  ]);
 
   if (typeof document === 'undefined') {
     throw new Error('Document is unavailable for PNG export.');
@@ -710,6 +688,7 @@ export async function exportBentoPng(options: ExportPngOptions): Promise<ExportP
       offsetX: 0,
       offsetY: 0,
       cardSize: 1080,
+      avatarImage,
     });
   } else {
     drawStoryFrame916(ctx, {
@@ -717,6 +696,7 @@ export async function exportBentoPng(options: ExportPngOptions): Promise<ExportP
       theme,
       copy,
       options,
+      avatarImage,
     });
   }
 

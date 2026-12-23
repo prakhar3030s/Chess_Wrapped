@@ -28,18 +28,18 @@ describe('M1 Design Tokens & WCAG AA Contrast', () => {
       lavender: '#C4B5FD',
     });
     expect(THEME_ORDER).toEqual([
+      'hot-poster',
+      'carbon-glass',
+      'cobalt-lime',
       'neon',
-      'editorial',
-      'felt',
+      'emerald-poster',
       'midnight',
       'pop-bento',
+      'editorial',
       'terminal-emerald',
-      'hot-poster',
-      'cobalt-lime',
-      'carbon-glass',
-      'emerald-poster',
+      'felt',
     ]);
-    expect(Object.keys(THEMES)).toEqual([...THEME_ORDER]);
+    expect(new Set(Object.keys(THEMES))).toEqual(new Set(THEME_ORDER));
   });
 
   it('computes WCAG 2.1 luminance and contrast ratios accurately', () => {

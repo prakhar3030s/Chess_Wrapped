@@ -1,3 +1,4 @@
+import { SITE_DOMAIN } from '../config/site.js';
 import type {
   BentoCopyConfig,
   ChessWrappedStats,
@@ -11,7 +12,8 @@ import {
   formatPeakBadgeText,
   getSpotlightTileData,
 } from '../utils/bentoCopy.js';
-import { truncateCanvasText } from './canvasGeometry.js';
+import { fitFontSizeToWidth, truncateCanvasText } from './canvasGeometry.js';
+import { drawClippedAvatarImage } from './canvasShared.js';
 
 export interface ThemeCanvasDrawParams {
   stats: ChessWrappedStats;
@@ -21,6 +23,7 @@ export interface ThemeCanvasDrawParams {
   offsetX: number;
   offsetY: number;
   cardSize: number;
+  avatarImage?: HTMLImageElement | null;
 }
 
 function drawRoundedRectPath(
@@ -144,6 +147,34 @@ function drawHeatmapMatrix(
   ctx.globalAlpha = 1;
 }
 
+export function isDemoStats(stats: Pick<ChessWrappedStats, 'isLegend' | 'dataSource'>): boolean {
+  return Boolean(stats.isLegend && stats.dataSource !== 'live');
+}
+
+export function drawDemoDisclaimerStamp(
+  ctx: CanvasRenderingContext2D,
+  theme: ThemeTokens,
+  centerX: number,
+  y: number,
+  s: number,
+): void {
+  const label = 'DEMO SNAPSHOT • ILLUSTRATIVE DATA';
+  const fontSize = Math.max(10, Math.round(13 * s));
+  ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
+  const textW = ctx.measureText(label).width;
+  const pillW = textW + 24 * s;
+  const pillH = 22 * s;
+  const pillX = centerX - pillW / 2;
+
+  fillRoundedRect(ctx, pillX, y, pillW, pillH, 6 * s, theme.amberBg);
+  ctx.fillStyle = theme.amberText;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, centerX, y + pillH / 2);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+}
+
 function drawFooter(
   ctx: CanvasRenderingContext2D,
   theme: ThemeTokens,
@@ -180,7 +211,7 @@ export function drawPopBentoOnCanvas(
   ctx: CanvasRenderingContext2D,
   params: ThemeCanvasDrawParams,
 ): void {
-  const { stats, theme, copy, options, offsetX, offsetY, cardSize } = params;
+  const { stats, theme, copy, options, offsetX, offsetY, cardSize, avatarImage } = params;
   const s = cardSize / 1080;
   const pad = 44 * s;
   const x0 = offsetX + pad;
@@ -190,15 +221,23 @@ export function drawPopBentoOnCanvas(
   const spotlightData = getSpotlightTileData(stats, options.spotlight, options.copyMode);
 
   fillRoundedRect(ctx, offsetX, offsetY, cardSize, cardSize, 0, theme.bg);
+  if (isDemoStats(stats)) {
+    drawDemoDisclaimerStamp(ctx, theme, offsetX + cardSize / 2, offsetY + 6 * s, s);
+  }
 
   // Header
   const avSize = 96 * s;
-  fillRoundedRect(ctx, x0, y, avSize, avSize, 20 * s, theme.limeBg);
-  ctx.fillStyle = theme.limeText;
-  ctx.font = `800 ${Math.round(36 * s)}px Syne, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(stats.monogram || 'CW', x0 + avSize / 2, y + avSize / 2);
+  if (
+    !avatarImage ||
+    !drawClippedAvatarImage(ctx, avatarImage, x0, y, avSize, 20 * s, 'rounded-square')
+  ) {
+    fillRoundedRect(ctx, x0, y, avSize, avSize, 20 * s, theme.limeBg);
+    ctx.fillStyle = theme.limeText;
+    ctx.font = `800 ${Math.round(36 * s)}px Syne, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(stats.monogram || 'CW', x0 + avSize / 2, y + avSize / 2);
+  }
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
@@ -215,11 +254,20 @@ export function drawPopBentoOnCanvas(
   ctx.fillStyle = theme.muted;
   ctx.fillText(handleStr, x0 + avSize + 24 * s, y + 64 * s);
 
-  const badgeText = stats.peakRating > 0 ? `Peak ${stats.peakRating.toLocaleString()}` : 'Unrated';
+  const badgeText =
+    stats.peakRating > 0 ? `Peak ${stats.peakRating.toLocaleString('en-US')}` : 'Unrated';
   ctx.font = `700 ${Math.round(18 * s)}px "JetBrains Mono", monospace`;
   const badgeW = ctx.measureText(badgeText).width + 28 * s;
-  fillRoundedRect(ctx, x0 + w - badgeW, y + 54 * s, badgeW, 34 * s, 17 * s, '#FFFFFF');
-  ctx.fillStyle = '#0A0A0A';
+  fillRoundedRect(
+    ctx,
+    x0 + w - badgeW,
+    y + 54 * s,
+    badgeW,
+    34 * s,
+    17 * s,
+    theme.pillBadgeBg ?? '#FFFFFF',
+  );
+  ctx.fillStyle = theme.pillBadgeText ?? '#0A0A0A';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(badgeText, x0 + w - badgeW / 2, y + 71 * s);
@@ -236,8 +284,18 @@ export function drawPopBentoOnCanvas(
   ctx.fillStyle = theme.limeText;
   ctx.font = `700 ${Math.round(16 * s)}px "JetBrains Mono", monospace`;
   ctx.fillText('GAMES PLAYED', x0 + 26 * s, y + 24 * s);
-  ctx.font = `800 ${Math.round(72 * s)}px Syne, sans-serif`;
-  ctx.fillText(stats.totalGames.toLocaleString(), x0 + 26 * s, y + 56 * s);
+  const popGamesFit = fitFontSizeToWidth({
+    text: stats.totalGames.toLocaleString('en-US'),
+    startFontSize: 72 * s,
+    minFontSize: 32 * s,
+    maxWidth: halfW - 52 * s,
+    measureAtSize: (size, candidate) => {
+      ctx.font = `800 ${Math.round(size)}px Syne, sans-serif`;
+      return ctx.measureText(candidate).width;
+    },
+  });
+  ctx.font = `800 ${Math.round(popGamesFit.fontSize)}px Syne, sans-serif`;
+  ctx.fillText(popGamesFit.text, x0 + 26 * s, y + 56 * s);
 
   const months = Array.from({ length: 12 }, (_, idx) => stats.monthlyCounts[idx] ?? 0);
   const maxMonth = Math.max(1, ...months);
@@ -262,28 +320,35 @@ export function drawPopBentoOnCanvas(
   fillRoundedRect(ctx, rx, y, halfW, topH, 28 * s, theme.redBg);
   ctx.fillStyle = theme.redText;
   ctx.font = `700 ${Math.round(16 * s)}px "JetBrains Mono", monospace`;
-  ctx.fillText(copy.mode === 'roast' ? 'WIN RATE' : 'BEST STREAK', rx + 26 * s, y + 24 * s);
-  ctx.font = `800 ${Math.round(72 * s)}px Syne, sans-serif`;
-  ctx.fillText(
-    copy.mode === 'roast' ? `${stats.winRate}%` : `${peaks.longestStreakDays}`,
-    rx + 26 * s,
-    y + 56 * s,
-  );
+  ctx.fillText(copy.mode === 'roast' ? 'WIN RATE' : 'WIN RATE • STREAK', rx + 26 * s, y + 24 * s);
+  const popWinRateFit = fitFontSizeToWidth({
+    text: `${stats.winRate}%`,
+    startFontSize: 72 * s,
+    minFontSize: 32 * s,
+    maxWidth: halfW - 52 * s,
+    measureAtSize: (size, candidate) => {
+      ctx.font = `800 ${Math.round(size)}px Syne, sans-serif`;
+      return ctx.measureText(candidate).width;
+    },
+  });
+  ctx.font = `800 ${Math.round(popWinRateFit.fontSize)}px Syne, sans-serif`;
+  ctx.fillText(popWinRateFit.text, rx + 26 * s, y + 56 * s);
   ctx.font = `700 ${Math.round(17 * s)}px "JetBrains Mono", monospace`;
+  const popWinSublabel =
+    copy.mode === 'roast'
+      ? copy.winTileFooter
+      : `Best streak: ${peaks.longestStreakDays} ${peaks.longestStreakDays === 1 ? 'day' : 'days'}`;
   ctx.fillText(
-    truncateCanvasText(
-      (t) => ctx.measureText(t).width,
-      copy.mode === 'roast' ? copy.winTileFooter : 'days in a row',
-      halfW - 52 * s,
-    ),
+    truncateCanvasText((t) => ctx.measureText(t).width, popWinSublabel, halfW - 52 * s),
     rx + 26 * s,
     y + 144 * s,
   );
 
   const pipGap = 8 * s;
   const pipW = (halfW - 52 * s - pipGap * 6) / 7;
+  const filledPips = Math.min(7, Math.max(0, peaks.longestStreakDays));
   for (let i = 0; i < 7; i++) {
-    ctx.globalAlpha = i < Math.min(7, Math.max(1, peaks.longestStreakDays)) ? 1 : 0.25;
+    ctx.globalAlpha = i < filledPips ? 1 : 0.25;
     fillRoundedRect(
       ctx,
       rx + 26 * s + i * (pipW + pipGap),
@@ -291,7 +356,7 @@ export function drawPopBentoOnCanvas(
       pipW,
       30 * s,
       7 * s,
-      '#0A0A0A',
+      theme.redText,
     );
   }
   ctx.globalAlpha = 1;
@@ -306,7 +371,7 @@ export function drawPopBentoOnCanvas(
       bg: theme.lavBg,
       fg: theme.lavText,
       label: 'PEAK ELO',
-      val: stats.peakRating > 0 ? stats.peakRating.toLocaleString() : '—',
+      val: stats.peakRating > 0 ? stats.peakRating.toLocaleString('en-US') : '—',
       sparkle: false,
     },
     {
@@ -340,12 +405,18 @@ export function drawPopBentoOnCanvas(
       ctx.fillText('✦', bx + thirdW - 20 * s, y + 18 * s);
       ctx.textAlign = 'left';
     }
-    ctx.font = `800 ${Math.round(44 * s)}px Syne, sans-serif`;
-    ctx.fillText(
-      truncateCanvasText((t) => ctx.measureText(t).width, tile.val, thirdW - 44 * s),
-      bx + 22 * s,
-      y + midH - 68 * s,
-    );
+    const tileValFit = fitFontSizeToWidth({
+      text: tile.val,
+      startFontSize: 44 * s,
+      minFontSize: 22 * s,
+      maxWidth: thirdW - 44 * s,
+      measureAtSize: (size, candidate) => {
+        ctx.font = `800 ${Math.round(size)}px Syne, sans-serif`;
+        return ctx.measureText(candidate).width;
+      },
+    });
+    ctx.font = `800 ${Math.round(tileValFit.fontSize)}px Syne, sans-serif`;
+    ctx.fillText(tileValFit.text, bx + 22 * s, y + midH - 68 * s);
   });
 
   y += midH + 22 * s;
@@ -399,12 +470,18 @@ export function drawPopBentoOnCanvas(
   ctx.fillText(copy.bannerLabel, x0 + 26 * s, y + banH / 2);
   ctx.textAlign = 'right';
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = `800 ${Math.round(36 * s)}px Syne, sans-serif`;
-  ctx.fillText(
-    truncateCanvasText((t) => ctx.measureText(t).width, copy.archetypeTitle, w - 260 * s),
-    x0 + w - 26 * s,
-    y + banH / 2,
-  );
+  const popBannerFit = fitFontSizeToWidth({
+    text: copy.archetypeTitle,
+    startFontSize: 36 * s,
+    minFontSize: 20 * s,
+    maxWidth: w - 260 * s,
+    measureAtSize: (size, candidate) => {
+      ctx.font = `800 ${Math.round(size)}px Syne, sans-serif`;
+      return ctx.measureText(candidate).width;
+    },
+  });
+  ctx.font = `800 ${Math.round(popBannerFit.fontSize)}px Syne, sans-serif`;
+  ctx.fillText(popBannerFit.text, x0 + w - 26 * s, y + banH / 2);
   ctx.textAlign = 'left';
 
   y += banH + 22 * s;
@@ -419,7 +496,7 @@ export function drawPopBentoOnCanvas(
     w,
     offsetY + cardSize - 32 * s,
     s,
-    'chesswrapped.com',
+    SITE_DOMAIN,
     `WRAPPED ${stats.year}`,
     true,
   );
@@ -429,7 +506,7 @@ export function drawHeroGridOnCanvas(
   ctx: CanvasRenderingContext2D,
   params: ThemeCanvasDrawParams,
 ): void {
-  const { stats, theme, copy, options, offsetX, offsetY, cardSize } = params;
+  const { stats, theme, copy, options, offsetX, offsetY, cardSize, avatarImage } = params;
   const s = cardSize / 1080;
   const pad = 52 * s;
   const x0 = offsetX + pad;
@@ -441,17 +518,26 @@ export function drawHeroGridOnCanvas(
   const accentFg = theme.accentTileText ?? theme.limeText;
 
   fillRoundedRect(ctx, offsetX, offsetY, cardSize, cardSize, 0, theme.bg);
+  if (isDemoStats(stats)) {
+    drawDemoDisclaimerStamp(ctx, theme, offsetX + cardSize / 2, offsetY + 6 * s, s);
+  }
 
   // Header
   const avSize = 52 * s;
-  fillRoundedRect(ctx, x0, y, avSize, avSize, 12 * s, accentBg);
-  ctx.fillStyle = accentFg;
-  ctx.font = `800 ${Math.round(20 * s)}px Syne, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(stats.monogram || 'CW', x0 + avSize / 2, y + avSize / 2);
+  if (
+    !avatarImage ||
+    !drawClippedAvatarImage(ctx, avatarImage, x0, y, avSize, 12 * s, 'rounded-square')
+  ) {
+    fillRoundedRect(ctx, x0, y, avSize, avSize, 12 * s, accentBg);
+    ctx.fillStyle = accentFg;
+    ctx.font = `800 ${Math.round(20 * s)}px Syne, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(stats.monogram || 'CW', x0 + avSize / 2, y + avSize / 2);
+  }
 
   ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
   ctx.fillStyle = theme.text;
   ctx.font = `700 ${Math.round(22 * s)}px "JetBrains Mono", monospace`;
   ctx.fillText(
@@ -470,12 +556,32 @@ export function drawHeroGridOnCanvas(
   ctx.fillText('This year I played', x0, y);
   y += 42 * s;
   ctx.fillStyle = accentBg;
-  ctx.font = `800 ${Math.round(130 * s)}px Syne, sans-serif`;
-  ctx.fillText(stats.totalGames.toLocaleString(), x0, y);
+  const heroGamesFit = fitFontSizeToWidth({
+    text: stats.totalGames.toLocaleString('en-US'),
+    startFontSize: 130 * s,
+    minFontSize: 48 * s,
+    maxWidth: w,
+    measureAtSize: (size, candidate) => {
+      ctx.font = `800 ${Math.round(size)}px Syne, sans-serif`;
+      return ctx.measureText(candidate).width;
+    },
+  });
+  ctx.font = `800 ${Math.round(heroGamesFit.fontSize)}px Syne, sans-serif`;
+  ctx.fillText(heroGamesFit.text, x0, y);
   y += 136 * s;
   ctx.fillStyle = theme.text;
-  ctx.font = `700 ${Math.round(34 * s)}px Syne, sans-serif`;
-  ctx.fillText(`games. ${formatPeakBadgeText(stats)}.`, x0, y);
+  const heroSubFit = fitFontSizeToWidth({
+    text: `games. ${formatPeakBadgeText(stats)}.`,
+    startFontSize: 34 * s,
+    minFontSize: 20 * s,
+    maxWidth: w,
+    measureAtSize: (size, candidate) => {
+      ctx.font = `700 ${Math.round(size)}px Syne, sans-serif`;
+      return ctx.measureText(candidate).width;
+    },
+  });
+  ctx.font = `700 ${Math.round(heroSubFit.fontSize)}px Syne, sans-serif`;
+  ctx.fillText(heroSubFit.text, x0, y);
 
   y += 66 * s;
   const gap = 18 * s;
@@ -512,12 +618,18 @@ export function drawHeroGridOnCanvas(
     );
     ctx.globalAlpha = 1;
     ctx.fillStyle = item.filled ? accentFg : theme.text;
-    ctx.font = `800 ${Math.round(30 * s)}px Syne, sans-serif`;
-    ctx.fillText(
-      truncateCanvasText((t) => ctx.measureText(t).width, item.value, halfW - 44 * s),
-      bx + 22 * s,
-      by + 56 * s,
-    );
+    const itemValFit = fitFontSizeToWidth({
+      text: item.value,
+      startFontSize: 30 * s,
+      minFontSize: 18 * s,
+      maxWidth: halfW - 44 * s,
+      measureAtSize: (size, candidate) => {
+        ctx.font = `800 ${Math.round(size)}px Syne, sans-serif`;
+        return ctx.measureText(candidate).width;
+      },
+    });
+    ctx.font = `800 ${Math.round(itemValFit.fontSize)}px Syne, sans-serif`;
+    ctx.fillText(itemValFit.text, bx + 22 * s, by + 56 * s);
   });
 
   y += tileH * 3 + gap * 2 + 24 * s;
@@ -547,7 +659,7 @@ export function drawHeroGridOnCanvas(
     w,
     offsetY + cardSize - 32 * s,
     s,
-    'chesswrapped.com',
+    SITE_DOMAIN,
     `WRAPPED ${stats.year}`,
     true,
   );
@@ -557,7 +669,7 @@ export function drawEditorialPosterOnCanvas(
   ctx: CanvasRenderingContext2D,
   params: ThemeCanvasDrawParams,
 ): void {
-  const { stats, theme, copy, options, offsetX, offsetY, cardSize } = params;
+  const { stats, theme, copy, options, offsetX, offsetY, cardSize, avatarImage } = params;
   const s = cardSize / 1080;
   const pad = 52 * s;
   const x0 = offsetX + pad;
@@ -568,15 +680,23 @@ export function drawEditorialPosterOnCanvas(
   const ruleColor = theme.dividerColor ?? theme.text;
 
   fillRoundedRect(ctx, offsetX, offsetY, cardSize, cardSize, 0, theme.bg);
+  if (isDemoStats(stats)) {
+    drawDemoDisclaimerStamp(ctx, theme, offsetX + cardSize / 2, offsetY + 6 * s, s);
+  }
 
   // Header
   const avSize = 96 * s;
-  fillRoundedRect(ctx, x0, y, avSize, avSize, 22 * s, '#0A0A0A');
-  ctx.fillStyle = theme.bg;
-  ctx.font = `800 ${Math.round(36 * s)}px Syne, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(stats.monogram || 'CW', x0 + avSize / 2, y + avSize / 2);
+  if (
+    !avatarImage ||
+    !drawClippedAvatarImage(ctx, avatarImage, x0, y, avSize, 22 * s, 'rounded-square')
+  ) {
+    fillRoundedRect(ctx, x0, y, avSize, avSize, 22 * s, '#0A0A0A');
+    ctx.fillStyle = theme.bg;
+    ctx.font = `800 ${Math.round(36 * s)}px Syne, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(stats.monogram || 'CW', x0 + avSize / 2, y + avSize / 2);
+  }
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
@@ -594,11 +714,20 @@ export function drawEditorialPosterOnCanvas(
     y + 66 * s,
   );
 
-  const badgeText = stats.peakRating > 0 ? `Peak ${stats.peakRating.toLocaleString()}` : 'Unrated';
+  const badgeText =
+    stats.peakRating > 0 ? `Peak ${stats.peakRating.toLocaleString('en-US')}` : 'Unrated';
   ctx.font = `700 ${Math.round(19 * s)}px "JetBrains Mono", monospace`;
   const badgeW = ctx.measureText(badgeText).width + 34 * s;
-  fillRoundedRect(ctx, x0 + w - badgeW, y + 26 * s, badgeW, 42 * s, 21 * s, '#0A0A0A');
-  ctx.fillStyle = '#FFFFFF';
+  fillRoundedRect(
+    ctx,
+    x0 + w - badgeW,
+    y + 26 * s,
+    badgeW,
+    42 * s,
+    21 * s,
+    theme.pillBadgeBg ?? '#0A0A0A',
+  );
+  ctx.fillStyle = theme.pillBadgeText ?? '#FFFFFF';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(badgeText, x0 + w - badgeW / 2, y + 47 * s);
@@ -637,26 +766,49 @@ export function drawEditorialPosterOnCanvas(
   let ry = y + 32 * s;
   ctx.fillStyle = theme.text;
   ctx.font = `800 ${Math.round(30 * s)}px Syne, sans-serif`;
-  ctx.fillText(peaks.bestMonth, rx, ry);
+  ctx.fillText(
+    truncateCanvasText((t) => ctx.measureText(t).width, peaks.bestMonth, colW),
+    rx,
+    ry,
+  );
   ctx.fillStyle = theme.muted;
   ctx.font = `500 ${Math.round(18 * s)}px "Space Grotesk", sans-serif`;
-  ctx.fillText('Best month', rx, ry + 34 * s);
-  ry += 78 * s;
+  ctx.fillText('Best month', rx, ry + 33 * s);
+  ry += 72 * s;
   ctx.fillStyle = theme.text;
   ctx.font = `800 ${Math.round(30 * s)}px Syne, sans-serif`;
-  ctx.fillText(peaks.bestDay, rx, ry);
+  ctx.fillText(
+    truncateCanvasText((t) => ctx.measureText(t).width, peaks.bestDay, colW),
+    rx,
+    ry,
+  );
   ctx.fillStyle = theme.muted;
   ctx.font = `500 ${Math.round(18 * s)}px "Space Grotesk", sans-serif`;
-  ctx.fillText('Best day', rx, ry + 34 * s);
+  ctx.fillText('Best day', rx, ry + 33 * s);
+  ry += 72 * s;
+  ctx.fillStyle = theme.text;
+  ctx.font = `800 ${Math.round(26 * s)}px Syne, sans-serif`;
+  ctx.fillText(
+    truncateCanvasText((t) => ctx.measureText(t).width, copy.archetypeTitle, colW),
+    rx,
+    ry,
+  );
+  ctx.fillStyle = theme.muted;
+  ctx.font = `500 ${Math.round(18 * s)}px "Space Grotesk", sans-serif`;
+  ctx.fillText(
+    truncateCanvasText((t) => ctx.measureText(t).width, copy.bannerLabel, colW),
+    rx,
+    ry + 33 * s,
+  );
 
   y += 264 * s;
 
   // 3 Rule Rows
   const rows = [
-    { label: 'GAMES PLAYED', value: stats.totalGames.toLocaleString() },
+    { label: 'GAMES PLAYED', value: stats.totalGames.toLocaleString('en-US') },
     {
-      label: copy.mode === 'roast' ? 'WIN RATE' : 'BEST STREAK',
-      value: copy.mode === 'roast' ? `${stats.winRate}%` : `${peaks.longestStreakDays}d`,
+      label: copy.winTileLabel,
+      value: `${stats.winRate}%`,
     },
     { label: spotlightData.label, value: spotlightData.value },
   ];
@@ -667,14 +819,22 @@ export function drawEditorialPosterOnCanvas(
     ctx.textBaseline = 'middle';
     ctx.fillStyle = theme.text;
     ctx.font = `700 ${Math.round(18 * s)}px "JetBrains Mono", monospace`;
+    const rowLabelW = ctx.measureText(row.label).width;
     ctx.fillText(row.label, x0, y + 58 * s);
+
+    const rowValFit = fitFontSizeToWidth({
+      text: row.value,
+      startFontSize: 76 * s,
+      minFontSize: 28 * s,
+      maxWidth: Math.max(80 * s, w - Math.max(220 * s, rowLabelW + 28 * s)),
+      measureAtSize: (size, candidate) => {
+        ctx.font = `800 ${Math.round(size)}px Syne, sans-serif`;
+        return ctx.measureText(candidate).width;
+      },
+    });
     ctx.textAlign = 'right';
-    ctx.font = `800 ${Math.round(76 * s)}px Syne, sans-serif`;
-    ctx.fillText(
-      truncateCanvasText((t) => ctx.measureText(t).width, row.value, w - 260 * s),
-      x0 + w,
-      y + 58 * s,
-    );
+    ctx.font = `800 ${Math.round(rowValFit.fontSize)}px Syne, sans-serif`;
+    ctx.fillText(rowValFit.text, x0 + w, y + 58 * s);
     ctx.textAlign = 'left';
     y += 116 * s;
   });
@@ -687,7 +847,7 @@ export function drawEditorialPosterOnCanvas(
     w,
     offsetY + cardSize - 32 * s,
     s,
-    'chesswrapped.com',
+    SITE_DOMAIN,
     `WRAPPED ${stats.year}`,
     true,
   );
@@ -697,7 +857,7 @@ export function drawCarbonGlassOnCanvas(
   ctx: CanvasRenderingContext2D,
   params: ThemeCanvasDrawParams,
 ): void {
-  const { stats, theme, copy, options, offsetX, offsetY, cardSize } = params;
+  const { stats, theme, copy, options, offsetX, offsetY, cardSize, avatarImage } = params;
   const s = cardSize / 1080;
   const pad = 48 * s;
   const x0 = offsetX + pad;
@@ -708,6 +868,9 @@ export function drawCarbonGlassOnCanvas(
   const dotColor = theme.statusDotColor ?? '#38E176';
 
   fillRoundedRect(ctx, offsetX, offsetY, cardSize, cardSize, 0, theme.bg);
+  if (isDemoStats(stats)) {
+    drawDemoDisclaimerStamp(ctx, theme, offsetX + cardSize / 2, offsetY + 6 * s, s);
+  }
 
   // Subtle hairline grid
   ctx.strokeStyle = 'rgba(255,255,255,0.035)';
@@ -735,28 +898,47 @@ export function drawCarbonGlassOnCanvas(
 
   // Circular Avatar Header
   const r = 44 * s;
-  if (
-    typeof ctx.beginPath === 'function' &&
-    typeof ctx.arc === 'function' &&
-    typeof ctx.fill === 'function'
-  ) {
-    ctx.fillStyle = '#141816';
-    ctx.beginPath();
-    ctx.arc(x0 + r, y + r, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.2)';
-    ctx.lineWidth = Math.max(1.5, 2 * s);
-    if (typeof ctx.stroke === 'function') ctx.stroke();
-  } else {
-    ctx.fillStyle = '#141816';
-    ctx.fillRect(x0, y, r * 2, r * 2);
-  }
+  const drewAvatar =
+    avatarImage !== null &&
+    avatarImage !== undefined &&
+    drawClippedAvatarImage(ctx, avatarImage, x0, y, r * 2, r, 'circle');
 
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = `800 ${Math.round(30 * s)}px "Space Grotesk", sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(stats.monogram || 'CW', x0 + r, y + r);
+  if (drewAvatar) {
+    if (
+      typeof ctx.beginPath === 'function' &&
+      typeof ctx.arc === 'function' &&
+      typeof ctx.stroke === 'function'
+    ) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+      ctx.lineWidth = Math.max(1.5, 2 * s);
+      ctx.beginPath();
+      ctx.arc(x0 + r, y + r, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else {
+    if (
+      typeof ctx.beginPath === 'function' &&
+      typeof ctx.arc === 'function' &&
+      typeof ctx.fill === 'function'
+    ) {
+      ctx.fillStyle = '#141816';
+      ctx.beginPath();
+      ctx.arc(x0 + r, y + r, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+      ctx.lineWidth = Math.max(1.5, 2 * s);
+      if (typeof ctx.stroke === 'function') ctx.stroke();
+    } else {
+      ctx.fillStyle = '#141816';
+      ctx.fillRect(x0, y, r * 2, r * 2);
+    }
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `800 ${Math.round(30 * s)}px "Space Grotesk", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(stats.monogram || 'CW', x0 + r, y + r);
+  }
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
@@ -794,7 +976,7 @@ export function drawCarbonGlassOnCanvas(
   ctx.fillStyle = theme.muted;
   ctx.font = `500 ${Math.round(18 * s)}px "Space Grotesk", sans-serif`;
   ctx.fillText(
-    `${formatCompactMoves(stats.totalMoves)} moves across ${stats.totalGames.toLocaleString()} games in ${stats.year}`,
+    `${formatCompactMoves(stats.totalMoves)} moves across ${stats.totalGames.toLocaleString('en-US')} games in ${stats.year}`,
     x0 + 24 * s,
     y + heatCardH - 38 * s,
   );
@@ -810,11 +992,11 @@ export function drawCarbonGlassOnCanvas(
       label: 'Peak rating',
       value:
         stats.peakRating > 0
-          ? `${stats.peakRating.toLocaleString()} ${stats.peakFormat}`
+          ? `${stats.peakRating.toLocaleString('en-US')} ${stats.peakFormat}`
           : 'Unrated',
     },
     { label: 'Longest streak', value: `${peaks.longestStreakDays} days` },
-    { label: 'Total games', value: stats.totalGames.toLocaleString() },
+    { label: 'Total games', value: stats.totalGames.toLocaleString('en-US') },
     { label: 'Most active month', value: peaks.bestMonth },
     { label: 'Most active day', value: peaks.bestDay },
     { label: spotlightData.label, value: spotlightData.value },
@@ -864,12 +1046,18 @@ export function drawCarbonGlassOnCanvas(
     );
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = `700 ${Math.round(34 * s)}px "Space Grotesk", sans-serif`;
-    ctx.fillText(
-      truncateCanvasText((t) => ctx.measureText(t).width, tile.value, halfW - 48 * s),
-      bx + 24 * s,
-      by + 64 * s,
-    );
+    const tileValFit = fitFontSizeToWidth({
+      text: tile.value,
+      startFontSize: 34 * s,
+      minFontSize: 18 * s,
+      maxWidth: halfW - 48 * s,
+      measureAtSize: (size, candidate) => {
+        ctx.font = `700 ${Math.round(size)}px "Space Grotesk", sans-serif`;
+        return ctx.measureText(candidate).width;
+      },
+    });
+    ctx.font = `700 ${Math.round(tileValFit.fontSize)}px "Space Grotesk", sans-serif`;
+    ctx.fillText(tileValFit.text, bx + 24 * s, by + 64 * s);
   });
 
   drawFooter(
@@ -880,7 +1068,7 @@ export function drawCarbonGlassOnCanvas(
     w,
     offsetY + cardSize - 28 * s,
     s,
-    'chesswrapped.com',
+    SITE_DOMAIN,
     `Chess Wrapped ${stats.year}`,
     false,
   );

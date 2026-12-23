@@ -4,7 +4,6 @@ import { createElement, StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import indexHtmlRaw from '../index.html?raw';
 import { App } from '../src/App.js';
-import { Phase1Shell } from '../src/components/Phase1Shell.js';
 import { buildCacheKey, CACHE_PREFIX, readCachedSummary } from '../src/data/cache.js';
 import { SAMPLE_LEGENDS } from '../src/data/sampleLegends.js';
 import { PALETTE, THEMES } from '../src/themes/tokens.js';
@@ -301,6 +300,7 @@ describe('Phase 2 Black-Box Acceptance Suite', () => {
     const fetchMock = buildCombinedMockFetch(timeZone);
     vi.stubGlobal('fetch', fetchMock);
     const replaceSpy = vi.spyOn(window.history, 'replaceState');
+    const pushSpy = vi.spyOn(window.history, 'pushState');
 
     const { container } = render(createElement(App));
 
@@ -327,8 +327,8 @@ describe('Phase 2 Black-Box Acceptance Suite', () => {
     fireEvent.change(screen.getByTestId('input-lichess'), { target: { value: '@WrappedAceLi' } });
     fireEvent.submit(screen.getByTestId('solo-lookup-form'));
 
-    expect(replaceSpy).toHaveBeenLastCalledWith(
-      null,
+    expect(pushSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cwView: 'story', cc: 'WrappedAce', li: 'WrappedAceLi' }),
       '',
       '/?cc=WrappedAce&li=WrappedAceLi&y=2026&theme=neon',
     );
@@ -447,7 +447,7 @@ describe('Phase 2 Black-Box Acceptance Suite', () => {
     fireEvent.click(screen.getByTestId('unveil-bento-btn'));
 
     // Phase 3 Bento Studio: 4 themes + Studio controls + Replay Story + Skip to Card + Back Home
-    const bento = screen.getByTestId('bento-preview');
+    const bento = await screen.findByTestId('bento-preview', undefined, { timeout: 5000 });
     expect(bento).toHaveAttribute('data-theme', 'neon');
     expect(screen.getByTestId('bento-summary-card')).toBeInTheDocument();
     expect(screen.getByTestId('bento-ratio-btn-1-1')).toHaveAttribute('aria-pressed', 'true');
@@ -475,11 +475,13 @@ describe('Phase 2 Black-Box Acceptance Suite', () => {
 
     // Replay returns to Slide 1; Skip to Card jumps straight back to BentoPreview
     fireEvent.click(screen.getByTestId('replay-story-btn'));
-    expect(screen.getByTestId('slide-1')).toBeInTheDocument();
+    expect(await screen.findByTestId('slide-1', undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByTestId('story-counter')).toHaveTextContent('SLIDE 1 / 7');
 
     fireEvent.click(screen.getByTestId('skip-to-card-btn'));
-    expect(screen.getByTestId('bento-preview')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('bento-preview', undefined, { timeout: 5000 }),
+    ).toBeInTheDocument();
 
     // Return to Landing & re-submit same lookup -> 24h localStorage cache hit without calling fetch again!
     const fetchCallsAfterFirstRun = fetchMock.mock.calls.length;
@@ -495,11 +497,11 @@ describe('Phase 2 Black-Box Acceptance Suite', () => {
     expect(readCachedSummary(expectedCacheKey)?.stats.totalGames).toBe(6);
 
     fireEvent.submit(screen.getByTestId('solo-lookup-form'));
-    expect(screen.getByTestId('slide-1')).toBeInTheDocument();
+    expect(await screen.findByTestId('slide-1', undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByTestId('app-toast')).toHaveTextContent('Loaded from 24h local cache');
     expect(fetchMock).toHaveBeenCalledTimes(fetchCallsAfterFirstRun);
     expect(container.querySelector('[data-testid="loading-overlay"]')).toBeNull();
-  });
+  }, 15_000);
 
   it('aborts in-flight worker on Cancel and surfaces zero-games-after-TZ-filtering error without caching', async () => {
     const timeZone = resolveTimeZone();
@@ -629,6 +631,7 @@ describe('Phase 2 Black-Box Acceptance Suite', () => {
     });
     vi.stubGlobal('fetch', strictFetch);
     const replaceSpy = vi.spyOn(window.history, 'replaceState');
+    const pushSpy = vi.spyOn(window.history, 'pushState');
 
     render(createElement(StrictMode, null, createElement(App)));
 
@@ -642,7 +645,9 @@ describe('Phase 2 Black-Box Acceptance Suite', () => {
 
     // Jump to BentoPreview and verify initial ?theme=midnight was preserved
     fireEvent.click(screen.getByTestId('skip-to-card-btn'));
-    expect(screen.getByTestId('bento-preview')).toHaveAttribute('data-theme', 'midnight');
+    expect(
+      await screen.findByTestId('bento-preview', undefined, { timeout: 5000 }),
+    ).toHaveAttribute('data-theme', 'midnight');
 
     // Return home: draft inputs remain in form, plus add unsubmitted draft text in Lichess input
     fireEvent.click(screen.getByTestId('nav-home-btn'));
@@ -655,33 +660,49 @@ describe('Phase 2 Black-Box Acceptance Suite', () => {
       expect(screen.getByTestId(`legend-card-${legend.id}`)).toBeInTheDocument();
     }
 
-    // Clicking a Legend launches Slide 1 immediately & clears ?cc/?li while preserving ?y & ?theme
+    // Clicking a Legend launches Slide 1 immediately & pushes ?legend=<id> while preserving ?y & ?theme
     fireEvent.click(screen.getByTestId('legend-card-gotham'));
-    expect(screen.getByTestId('slide-1')).toBeInTheDocument();
+    expect(await screen.findByTestId('slide-1', undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByText('GothamChess')).toBeInTheDocument();
-    expect(replaceSpy).toHaveBeenLastCalledWith(null, '', '/?y=2026&theme=midnight');
+    expect(pushSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cwView: 'story', legendId: 'gotham' }),
+      '',
+      '/?legend=gotham&y=2026&theme=midnight',
+    );
 
-    // Switching theme on Legend's BentoPreview must NOT leak draft inputs into URL
+    // Switching theme on Legend's BentoPreview keeps ?legend=gotham and MUST NOT leak draft inputs into URL
     fireEvent.click(screen.getByTestId('skip-to-card-btn'));
+    await screen.findByTestId('bento-preview', undefined, { timeout: 5000 });
     fireEvent.click(screen.getByTestId('bento-theme-btn-felt'));
-    expect(replaceSpy).toHaveBeenLastCalledWith(null, '', '/?y=2026&theme=felt');
+    expect(replaceSpy).toHaveBeenLastCalledWith(null, '', '/?legend=gotham&y=2026&theme=felt');
+
+    // Browser popstate back to root '/' returns cleanly to LandingView
+    act(() => {
+      window.history.replaceState(null, '', '/');
+      window.dispatchEvent(new PopStateEvent('popstate', { state: { cwView: 'landing' } }));
+    });
+    expect(screen.getByTestId('solo-lookup-form')).toBeInTheDocument();
   });
 
-  it('preserves Phase 1 shell/tokens/SFX-muted invariants and contains no in-repo TODO.md', async () => {
-    // 1. Phase1Shell & default-muted SFX invariant intact
-    render(createElement(Phase1Shell));
-    expect(screen.getByTestId('phase1-shell')).toHaveAttribute('data-theme', 'neon');
-    expect(screen.getByTestId('contrast-badge')).toHaveTextContent('WCAG AA: PASS');
-    expect(screen.getByTestId('sfx-toggle')).toHaveTextContent('SFX: MUTED');
+  it('preserves Phase 1 tokens/SFX-muted invariants and contains no in-repo TODO.md', () => {
+    // 1. Default-muted SFX invariant intact
     expect(sfx.isEnabled()).toBe(false);
-    await waitFor(() => {
-      expect(screen.getByTestId('fonts-status')).toHaveTextContent('Ready');
-    });
 
-    // 2. Phase 1 CSS & index.html font/palette contracts intact
+    // 2. Self-hosted latin @fontsource CSS & no Google Fonts CDN in index.html
     const indexCssRaw = readWorkspaceFile('src/index.css');
-    for (const fontParam of ['Syne', 'Space+Grotesk', 'JetBrains+Mono', 'Instrument+Serif']) {
-      expect(indexHtmlRaw).toContain(fontParam);
+    expect(indexHtmlRaw).not.toContain('https://fonts.googleapis.com');
+    expect(indexHtmlRaw).not.toContain('https://fonts.gstatic.com');
+    for (const pkg of [
+      '@fontsource/syne/latin-700.css',
+      '@fontsource/syne/latin-800.css',
+      '@fontsource/space-grotesk/latin-500.css',
+      '@fontsource/space-grotesk/latin-700.css',
+      '@fontsource/jetbrains-mono/latin-500.css',
+      '@fontsource/jetbrains-mono/latin-700.css',
+      '@fontsource/instrument-serif/latin-400.css',
+      '@fontsource/instrument-serif/latin-400-italic.css',
+    ]) {
+      expect(indexCssRaw).toContain(pkg);
     }
     for (const cssVar of ['--font-display', '--font-sans', '--font-mono', '--font-serif']) {
       expect(indexCssRaw).toContain(cssVar);

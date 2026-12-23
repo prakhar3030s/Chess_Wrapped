@@ -223,6 +223,7 @@ describe('Phase 4 M1: Verified Legends Pre-Bake Pipeline & Static Snapshot', () 
     expect(rosenAggregated.avatarAsset).toBe('/avatars/rosen.svg');
     expect(rosenAggregated.stats.totalGames).toBe(3);
     expect(rosenAggregated.stats.isLegend).toBe(true);
+    expect(rosenAggregated.stats.dataSource).toBe('live');
     expect(rosenAggregated.opponents.length).toBe(3);
   });
 
@@ -305,20 +306,43 @@ describe('Phase 4 M1: Verified Legends Pre-Bake Pipeline & Static Snapshot', () 
     expect(fallbackSnapshot.version).toBe(1);
     expect(fallbackSnapshot.seasonYear).toBe(2026);
     expect(fallbackSnapshot.legends).toHaveLength(4);
-    expect(fallbackSnapshot.legends.every((l) => l.source === 'verified_snapshot')).toBe(true);
+    expect(fallbackSnapshot.legends.every((l) => l.source === 'demo_snapshot')).toBe(true);
+    expect(fallbackSnapshot.legends.every((l) => l.stats.dataSource === 'demo_snapshot')).toBe(
+      true,
+    );
     expect(fallbackSnapshot).toEqual(
       buildOfflineVerifiedLegendsSnapshot('2026-12-09T10:00:00.000Z'),
     );
   });
 
-  it('maintains parity between public/data/legends.json and src/data/legendsSnapshot.ts and has valid SVG avatars', () => {
+  it('uses single-source src/data/legendsSnapshot.ts without duplicate public/data/legends.json and has valid SVG avatars', () => {
     const rootDir = resolve(process.cwd());
     const jsonPath = resolve(rootDir, 'public', 'data', 'legends.json');
-    expect(existsSync(jsonPath)).toBe(true);
+    expect(existsSync(jsonPath)).toBe(false);
 
-    const diskJson = JSON.parse(readFileSync(jsonPath, 'utf8')) as LegendsSnapshotFile;
-    expect(diskJson).toEqual(LEGENDS_SNAPSHOT);
-    expect(diskJson.legends.map((l) => l.id)).toEqual(['hikaru', 'gotham', 'magnus', 'rosen']);
+    const snapshot: LegendsSnapshotFile = LEGENDS_SNAPSHOT;
+    expect(snapshot.legends.map((l) => l.id)).toEqual(['hikaru', 'gotham', 'magnus', 'rosen']);
+
+    const maxAllowedTimestamp = Date.UTC(2026, 11, 10);
+    expect(Date.parse(snapshot.generatedAt)).toBeLessThanOrEqual(maxAllowedTimestamp);
+    for (const entry of snapshot.legends) {
+      expect(entry.source).toBe('demo_snapshot');
+      expect(entry.stats.dataSource).toBe('demo_snapshot');
+      expect(Date.parse(entry.verifiedAt)).toBeLessThanOrEqual(maxAllowedTimestamp);
+      expect(entry.stats.fastestCollapse?.url).toBe('#');
+      expect(entry.stats.giantKiller?.url).toBe('#');
+      expect(entry.stats.closestFlagEscape?.url).toBe('#');
+      expect(entry.stats.biggestTimeBankRegret?.url).toBe('#');
+      for (const bucket of Object.values(entry.stats.platformSpeedStats)) {
+        for (const pt of bucket?.history ?? []) {
+          expect(pt.timestamp).toBeLessThanOrEqual(maxAllowedTimestamp);
+          expect(pt.url).toBe('#');
+        }
+      }
+      for (const opp of entry.opponents) {
+        expect(opp.lastTimestamp).toBeLessThanOrEqual(maxAllowedTimestamp);
+      }
+    }
 
     const expectedMonograms: Record<LegendId, string> = {
       hikaru: 'HN',

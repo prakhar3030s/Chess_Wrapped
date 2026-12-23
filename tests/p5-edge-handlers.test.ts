@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { handleAvatarProxyRequest, validateAvatarTargetUrl } from '../src/edge/avatarHandler.js';
 import {
@@ -10,11 +12,17 @@ import {
   type CloudflareKvNamespaceLike,
   type EdgeCachedWrappedPayload,
 } from '../src/edge/cacheStore.js';
-import { escapeXml, renderOgCardSvg } from '../src/edge/ogCard.js';
+import {
+  buildOgCardModel,
+  escapeXml,
+  renderOgCardPng,
+  renderOgCardSvg,
+} from '../src/edge/ogCard.js';
 import { handleOgEdgeRequest } from '../src/edge/ogHandler.js';
 import { formatSseEvent, handleWrappedEdgeRequest } from '../src/edge/wrappedHandler.js';
 import { THEMES } from '../src/themes/tokens.js';
 import { buildAvatarProxyUrl, buildOgImageUrl, parseSseChunk } from '../src/utils/edgeClient.js';
+import { CHESS_WRAPPED_USER_AGENT as SITE_USER_AGENT } from '../src/config/site.js';
 import { LEGENDS_SNAPSHOT } from '../src/data/legendsSnapshot.js';
 
 function makeChessComMockResponse(endTimeSec: number, user = 'alice') {
@@ -134,6 +142,88 @@ describe('Phase 5.1 Edge Cache Store', () => {
     const cfStore = createCloudflareKvStore(kv);
     await cfStore.set('k2', { ...payload, cacheKey: 'k2' }, 120);
     expect((await cfStore.get('k2'))?.cacheKey).toBe('k2');
+  });
+
+  it('re-exports config CHESS_WRAPPED_USER_AGENT and compacts payload stats & opponents on Edge store writes', async () => {
+    expect(CHESS_WRAPPED_USER_AGENT).toBe(SITE_USER_AGENT);
+
+    const sampleStats = LEGENDS_SNAPSHOT.legends[0].stats;
+    expect(sampleStats.platformSpeedStats['chesscom:blitz']?.history.length).toBeGreaterThan(0);
+
+    const oversizedOpponents = Array.from({ length: 550 }, (_, i) => ({
+      oppName: `EdgeOpp_${i}`,
+      oppLower: `edgeopp_${i}`,
+      platform: 'chesscom' as const,
+      games: i + 1,
+      wins: 1,
+      draws: 0,
+      losses: 0,
+      scorePct: 100,
+      bySpeed: {
+        bullet: { w: 0, d: 0, l: 0 },
+        blitz: { w: 1, d: 0, l: 0 },
+        rapid: { w: 0, d: 0, l: 0 },
+        daily: { w: 0, d: 0, l: 0 },
+      },
+      lastTimestamp: 1_700_000_000_000 + i,
+    }));
+
+    const payload: EdgeCachedWrappedPayload = {
+      version: EDGE_CACHE_VERSION,
+      savedAt: 1_700_000_000_000,
+      cacheKey: 'compact-edge-key',
+      stats: sampleStats,
+      opponents: oversizedOpponents,
+    };
+
+    const memStore = createMemoryCacheStore();
+    await memStore.set('compact-edge-key', payload, 60);
+    const memGot = await memStore.get('compact-edge-key');
+    expect(memGot).not.toBeNull();
+    expect(memGot!.opponents).toHaveLength(500);
+    expect(memGot!.stats.platformSpeedStats['chesscom:blitz']?.history).toEqual([]);
+    expect(memGot!.stats.platformSpeedStats['chesscom:blitz']?.peakRating).toBe(
+      sampleStats.platformSpeedStats['chesscom:blitz']?.peakRating,
+    );
+
+    let serializedSetPayload = '';
+    const upstashFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const cmd = JSON.parse(String(init?.body)) as string[];
+      serializedSetPayload = cmd[2] ?? '';
+      return new Response(JSON.stringify({ result: 'OK' }), { status: 200 });
+    });
+    const upstash = createUpstashCacheStore(
+      'https://example.upstash.io',
+      'tok',
+      upstashFetch as typeof fetch,
+    );
+    await upstash.set('compact-edge-key', payload, 60);
+    const parsedStored = JSON.parse(serializedSetPayload) as EdgeCachedWrappedPayload;
+    expect(parsedStored.opponents).toHaveLength(500);
+    expect(parsedStored.stats.platformSpeedStats['chesscom:blitz']?.history).toEqual([]);
+
+    // Rejects shallow/corrupted cached stats payload in Upstash GET
+    const badStatsFetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            result: JSON.stringify({
+              version: EDGE_CACHE_VERSION,
+              savedAt: Date.now(),
+              cacheKey: 'bad-stats',
+              stats: { year: 2026 },
+              opponents: [],
+            }),
+          }),
+          { status: 200 },
+        ),
+    );
+    const upstashBad = createUpstashCacheStore(
+      'https://example.upstash.io',
+      'tok',
+      badStatsFetch as typeof fetch,
+    );
+    expect(await upstashBad.get('bad-stats')).toBeNull();
   });
 });
 
@@ -276,26 +366,88 @@ describe('Phase 5.1 /api/wrapped Edge Handler', () => {
     });
     expect(await cache.get(key)).toBeNull();
   });
+
+  it('omits Connection: keep-alive on SSE and sanitizes JSON/SSE errors without leaking err.message', async () => {
+    const secretLeakMsg = 'ECONNREFUSED 10.0.0.9:6379 secret-internal-token';
+    const failFetch = vi.fn(async () => {
+      throw new Error(secretLeakMsg);
+    });
+
+    const jsonErrRes = await handleWrappedEdgeRequest(
+      new Request('https://chesswrapped.com/api/wrapped?cc=alice&y=2026&tz=UTC&stream=0'),
+      { fetchFn: failFetch as typeof fetch, rateLimit: false },
+    );
+    expect(jsonErrRes.status).toBe(502);
+    const jsonErrText = await jsonErrRes.text();
+    expect(jsonErrText).not.toContain(secretLeakMsg);
+    const jsonErrBody = JSON.parse(jsonErrText) as {
+      status: number;
+      code: string;
+      error: string;
+    };
+    expect(jsonErrBody.status).toBe(502);
+    expect(jsonErrBody.code).toBe('API_ERROR');
+    expect(typeof jsonErrBody.error).toBe('string');
+
+    const sseErrRes = await handleWrappedEdgeRequest(
+      new Request('https://chesswrapped.com/api/wrapped?cc=alice&y=2026&tz=UTC&stream=1'),
+      { fetchFn: failFetch as typeof fetch, rateLimit: false },
+    );
+    expect(sseErrRes.status).toBe(200);
+    expect(sseErrRes.headers.get('Connection')).toBeNull();
+    const sseText = await sseErrRes.text();
+    expect(sseText).not.toContain(secretLeakMsg);
+    const sseEvents = parseSseChunk(sseText);
+    const errEvent = sseEvents.find((e) => e.event === 'error');
+    expect(errEvent).toBeDefined();
+    expect(errEvent?.data).toMatchObject({
+      status: 502,
+      code: 'API_ERROR',
+    });
+    expect(typeof (errEvent?.data as { error?: unknown }).error).toBe('string');
+  });
 });
 
 describe('Phase 5.1 /api/avatar Proxy Handler', () => {
   it('enforces strict HTTPS + host allowlist against SSRF', () => {
     expect(validateAvatarTargetUrl(null).ok).toBe(false);
     expect(validateAvatarTargetUrl('http://images.chesscomfiles.com/a.png').ok).toBe(false);
-    expect(validateAvatarTargetUrl('https://evil.example.com/a.png').ok).toBe(false);
-    expect(validateAvatarTargetUrl('https://127.0.0.1/secret').ok).toBe(false);
+    const evilResult = validateAvatarTargetUrl('https://evil.example.com/a.png');
+    expect(evilResult.ok).toBe(false);
+    if (!evilResult.ok) {
+      expect(evilResult.error).not.toContain('evil.example.com');
+    }
+    const loopbackResult = validateAvatarTargetUrl('https://127.0.0.1/secret');
+    expect(loopbackResult.ok).toBe(false);
+    if (!loopbackResult.ok) {
+      expect(loopbackResult.error).not.toContain('127.0.0.1');
+    }
     expect(
       validateAvatarTargetUrl('https://images.chesscomfiles.com/uploads/v1/user/123.png').ok,
     ).toBe(true);
     expect(validateAvatarTargetUrl('https://lichess1.org/assets/avatar.png').ok).toBe(true);
   });
 
-  it('proxies allowed images with CORS headers and rejects non-image content types', async () => {
+  it('proxies allowed images with tightened CORS headers and rejects non-image content types', async () => {
+    const untrustedPreflight = await handleAvatarProxyRequest(
+      new Request('https://chesswrapped.com/api/avatar', {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://evil.example' },
+      }),
+    );
+    expect(untrustedPreflight.status).toBe(204);
+    expect(untrustedPreflight.headers.get('Access-Control-Allow-Origin')).toBeNull();
+    expect(untrustedPreflight.headers.get('Vary')).toBe('Origin');
+
     const preflight = await handleAvatarProxyRequest(
-      new Request('https://chesswrapped.com/api/avatar', { method: 'OPTIONS' }),
+      new Request('https://chesswrapped.com/api/avatar', {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://chesswrapped.com' },
+      }),
     );
     expect(preflight.status).toBe(204);
-    expect(preflight.headers.get('Access-Control-Allow-Origin')).toBe('*');
+    expect(preflight.headers.get('Access-Control-Allow-Origin')).toBe('https://chesswrapped.com');
+    expect(preflight.headers.get('Vary')).toBe('Origin');
 
     const imgBytes = new Uint8Array([137, 80, 78, 71]);
     const okFetch = vi.fn(
@@ -309,11 +461,13 @@ describe('Phase 5.1 /api/avatar Proxy Handler', () => {
     const okRes = await handleAvatarProxyRequest(
       new Request(
         'https://chesswrapped.com/api/avatar?url=https%3A%2F%2Fimages.chesscomfiles.com%2Fa.png',
+        { headers: { Origin: 'https://chesswrapped.com' } },
       ),
-      { fetchFn: okFetch as typeof fetch },
+      { fetchFn: okFetch as typeof fetch, rateLimit: false },
     );
     expect(okRes.status).toBe(200);
-    expect(okRes.headers.get('Access-Control-Allow-Origin')).toBe('*');
+    expect(okRes.headers.get('Access-Control-Allow-Origin')).toBe('https://chesswrapped.com');
+    expect(okRes.headers.get('Vary')).toBe('Origin');
     expect(okRes.headers.get('Cross-Origin-Resource-Policy')).toBe('cross-origin');
     expect(okRes.headers.get('Cache-Control')).toContain('max-age=86400');
     expect(okRes.headers.get('X-Content-Type-Options')).toBe('nosniff');
@@ -328,21 +482,41 @@ describe('Phase 5.1 /api/avatar Proxy Handler', () => {
     const badRes = await handleAvatarProxyRequest(
       new Request(
         'https://chesswrapped.com/api/avatar?url=https%3A%2F%2Fimages.chesscomfiles.com%2Fa.png',
+        { headers: { Origin: 'https://chesswrapped.com' } },
       ),
-      { fetchFn: htmlFetch as typeof fetch },
+      { fetchFn: htmlFetch as typeof fetch, rateLimit: false },
     );
     expect(badRes.status).toBe(502);
   });
 });
 
-describe('Phase 5.1 /api/og Dynamic Card & Client URL Helpers', () => {
-  it('renders escaped 1200x630 SVGs across all 4 themes and serves cache/legend/default cards', async () => {
+function readPngDimensions(bytes: Uint8Array): { width: number; height: number } {
+  expect(Array.from(bytes.subarray(0, 8))).toEqual([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+  ]);
+  const ihdrType = String.fromCharCode(bytes[12]!, bytes[13]!, bytes[14]!, bytes[15]!);
+  expect(ihdrType).toBe('IHDR');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return {
+    width: view.getUint32(16, false),
+    height: view.getUint32(20, false),
+  };
+}
+
+describe('Phase 5.1 /api/og Dynamic Raster Card & Client URL Helpers', () => {
+  it('renders escaped 1200x630 SVGs and raster 1200x630 PNGs across themes and endpoints', async () => {
     expect(escapeXml(`<script>&"'</script>`)).toBe(
       '&lt;script&gt;&amp;&quot;&apos;&lt;/script&gt;',
     );
 
     const baseStats = LEGENDS_SNAPSHOT.legends[0].stats;
     for (const themeId of Object.keys(THEMES) as Array<keyof typeof THEMES>) {
+      const model = buildOgCardModel({
+        stats: { ...baseStats, displayName: '<Hacker & King>' },
+        themeId,
+        year: 2026,
+      });
+      expect(model.theme.bg).toBe(THEMES[themeId].bg);
       const svg = renderOgCardSvg({
         stats: { ...baseStats, displayName: '<Hacker & King>' },
         themeId,
@@ -353,19 +527,68 @@ describe('Phase 5.1 /api/og Dynamic Card & Client URL Helpers', () => {
       expect(svg).not.toContain('<Hacker');
     }
 
+    const directPng = await renderOgCardPng({
+      stats: baseStats,
+      themeId: 'neon',
+      year: 2026,
+    });
+    expect(readPngDimensions(directPng)).toEqual({ width: 1200, height: 630 });
+
     const legendRes = await handleOgEdgeRequest(
       new Request('https://chesswrapped.com/api/og?cc=Hikaru&y=2026&theme=editorial'),
+      { rateLimit: false },
     );
     expect(legendRes.status).toBe(200);
-    expect(legendRes.headers.get('Content-Type')).toContain('image/svg+xml');
+    expect(legendRes.headers.get('Content-Type')).toBe('image/png');
+    expect(legendRes.headers.get('X-Content-Type-Options')).toBe('nosniff');
     expect(legendRes.headers.get('X-Chess-Wrapped-OG')).toBe('PLAYER');
+    expect(legendRes.headers.get('X-Chess-Wrapped-OG-Fallback')).toBe('0');
+    const legendPng = new Uint8Array(await legendRes.arrayBuffer());
+    expect(readPngDimensions(legendPng)).toEqual({ width: 1200, height: 630 });
 
     const defaultRes = await handleOgEdgeRequest(
       new Request('https://chesswrapped.com/api/og?theme=midnight'),
+      { rateLimit: false },
     );
     expect(defaultRes.status).toBe(200);
+    expect(defaultRes.headers.get('Content-Type')).toBe('image/png');
     expect(defaultRes.headers.get('X-Chess-Wrapped-OG')).toBe('DEFAULT');
-    expect(await defaultRes.text()).toContain('64 SQUARES.');
+    expect(defaultRes.headers.get('X-Chess-Wrapped-OG-Fallback')).toBe('0');
+    const defaultPng = new Uint8Array(await defaultRes.arrayBuffer());
+    expect(readPngDimensions(defaultPng)).toEqual({ width: 1200, height: 630 });
+
+    const badCcRes = await handleOgEdgeRequest(
+      new Request('https://chesswrapped.com/api/og?cc=../bad&y=2026'),
+      { rateLimit: false },
+    );
+    expect(badCcRes.status).toBe(400);
+
+    const badLiRes = await handleOgEdgeRequest(
+      new Request('https://chesswrapped.com/api/og?li=bad$handle&y=2026'),
+      { rateLimit: false },
+    );
+    expect(badLiRes.status).toBe(400);
+
+    const staticOgBytes = new Uint8Array(
+      fs.readFileSync(path.resolve(process.cwd(), 'public', 'og-default.png')),
+    );
+    expect(readPngDimensions(staticOgBytes)).toEqual({ width: 1200, height: 630 });
+
+    const ogModulePath = '../api/og.js';
+    const ogMod = (await import(/* @vite-ignore */ ogModulePath)) as {
+      default: { fetch: (req: Request) => Promise<Response> };
+    };
+    expect(typeof ogMod.default).toBe('object');
+    expect(typeof ogMod.default.fetch).toBe('function');
+    const apiRes = await ogMod.default.fetch(
+      new Request('https://chesswrapped.com/api/og?cc=Hikaru&y=2026&theme=neon', {
+        headers: { 'x-forwarded-for': '203.0.113.201' },
+      }),
+    );
+    expect(apiRes.status).toBe(200);
+    expect(apiRes.headers.get('Content-Type')).toBe('image/png');
+    const apiPng = new Uint8Array(await apiRes.arrayBuffer());
+    expect(readPngDimensions(apiPng)).toEqual({ width: 1200, height: 630 });
 
     expect(buildAvatarProxyUrl('https://images.chesscomfiles.com/a.png', 'https://cw.app/')).toBe(
       'https://cw.app/api/avatar?url=https%3A%2F%2Fimages.chesscomfiles.com%2Fa.png',
@@ -373,5 +596,27 @@ describe('Phase 5.1 /api/og Dynamic Card & Client URL Helpers', () => {
     expect(buildOgImageUrl({ cc: '@Hikaru', y: 2026, theme: 'felt' })).toBe(
       '/api/og?cc=Hikaru&y=2026&theme=felt',
     );
+  });
+
+  it('enforces per-IP rate limit of 60 req/60s returning 429 + Retry-After on /api/og', async () => {
+    const now = 1_700_000_000_000;
+    const rlIp = '198.51.100.222';
+    for (let i = 0; i < 60; i++) {
+      const res = await handleOgEdgeRequest(
+        new Request('https://chesswrapped.com/api/og?cc=../bad', {
+          headers: { 'x-forwarded-for': rlIp },
+        }),
+        { nowFn: () => now },
+      );
+      expect(res.status).toBe(400);
+    }
+    const blockedOg = await handleOgEdgeRequest(
+      new Request('https://chesswrapped.com/api/og?cc=Hikaru', {
+        headers: { 'x-forwarded-for': rlIp },
+      }),
+      { nowFn: () => now },
+    );
+    expect(blockedOg.status).toBe(429);
+    expect(Number(blockedOg.headers.get('Retry-After'))).toBeGreaterThanOrEqual(1);
   });
 });

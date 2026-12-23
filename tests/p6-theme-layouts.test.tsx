@@ -3,10 +3,15 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { BentoCard } from '../src/components/BentoCard.js';
 import { LEGENDS_SNAPSHOT } from '../src/data/legendsSnapshot.js';
+import { buildOgCardModel, renderOgCardSvg } from '../src/edge/ogCard.js';
 import { handleOgEdgeRequest } from '../src/edge/ogHandler.js';
 import { exportBentoPng } from '../src/export/bentoCanvasExporter.js';
-import { getContrastRatio, verifyThemeContrast } from '../src/themes/contrast.js';
-import { THEMES } from '../src/themes/tokens.js';
+import {
+  getContrastRatio,
+  verifyAllThemesContrast,
+  verifyThemeContrast,
+} from '../src/themes/contrast.js';
+import { THEME_ORDER, THEMES } from '../src/themes/tokens.js';
 import type { ThemeId } from '../src/types/index.js';
 import { derivePeakMoments } from '../src/utils/bentoCopy.js';
 import { getQrThemeColors } from '../src/utils/qrCode.js';
@@ -29,6 +34,18 @@ describe('theme.md — 6 New Bento Card Themes', () => {
     expect(THEMES['hot-poster'].layoutArchetype).toBe('editorial-poster');
     expect(THEMES['emerald-poster'].layoutArchetype).toBe('editorial-poster');
     expect(THEMES['carbon-glass'].layoutArchetype).toBe('carbon-glass');
+
+    const allReports = verifyAllThemesContrast();
+    expect(allReports).toHaveLength(THEME_ORDER.length);
+    for (const report of allReports) {
+      expect(
+        report.passesAll,
+        `Theme ${report.themeId} failed pairs: ${report.pairs
+          .filter((p) => !p.passes)
+          .map((p) => `${p.pairName}=${p.ratio}`)
+          .join(', ')}`,
+      ).toBe(true);
+    }
 
     for (const id of NEW_THEME_IDS) {
       const report = verifyThemeContrast(THEMES[id]);
@@ -67,12 +84,7 @@ describe('theme.md — 6 New Bento Card Themes', () => {
     const sample = LEGENDS_SNAPSHOT.legends[0].stats;
     for (const id of NEW_THEME_IDS) {
       const { unmount } = render(
-        <BentoCard
-          stats={sample}
-          themeId={id}
-          copyMode="roast"
-          spotlight="flags_upset"
-        />,
+        <BentoCard stats={sample} themeId={id} copyMode="roast" spotlight="flags_upset" />,
       );
       const card = screen.getByTestId('bento-summary-card');
       expect(card.getAttribute('data-layout')).toBe(THEMES[id].layoutArchetype);
@@ -80,6 +92,28 @@ describe('theme.md — 6 New Bento Card Themes', () => {
       expect(screen.getByTestId('bento-editorial-banner')).toBeInTheDocument();
       unmount();
     }
+  });
+
+  it('PopBentoCard keeps winRate visible in Clean mode, renders 0 filled pips on 0-day streak, and adds heatmap tooltips', () => {
+    const sample = {
+      ...structuredClone(LEGENDS_SNAPSHOT.legends[0].stats),
+      winRate: 63,
+      heatmapMatrix: new Array(371).fill(0),
+    };
+
+    render(
+      <BentoCard stats={sample} themeId="pop-bento" copyMode="clean" spotlight="flags_upset" />,
+    );
+    const card = screen.getByTestId('bento-summary-card');
+    expect(card).toHaveTextContent('63%');
+    expect(card).toHaveTextContent('Best streak: 0 days');
+
+    const pipsContainer = screen.getByTestId('pop-streak-pips');
+    const filledPips = pipsContainer.querySelectorAll('[data-filled="true"]');
+    expect(filledPips).toHaveLength(0);
+
+    const firstCell = screen.getByTestId('bento-heatmap-cell-0');
+    expect(firstCell).toHaveAttribute('title', '0 games');
   });
 
   it('exports 1:1 and 9:16 PNGs cleanly for all 6 new themes and accepts them in URL/OG', async () => {
@@ -132,11 +166,25 @@ describe('theme.md — 6 New Bento Card Themes', () => {
       for (const id of NEW_THEME_IDS) {
         expect(parseWrappedSearchParams(`?cc=Hikaru&y=2026&theme=${id}`).theme).toBe(id);
 
+        const ogModel = buildOgCardModel({ stats: sample, themeId: id, year: 2026 });
+        expect(ogModel.theme.bg).toBe(THEMES[id].bg);
+        expect(renderOgCardSvg({ stats: sample, themeId: id, year: 2026 })).toContain(
+          THEMES[id].bg,
+        );
+
         const ogRes = await handleOgEdgeRequest(
           new Request(`https://chesswrapped.com/api/og?cc=Hikaru&y=2026&theme=${id}`),
+          { rateLimit: false },
         );
         expect(ogRes.status).toBe(200);
-        expect(await ogRes.text()).toContain(THEMES[id].bg);
+        expect(ogRes.headers.get('Content-Type')).toBe('image/png');
+        const ogBytes = new Uint8Array(await ogRes.arrayBuffer());
+        expect(Array.from(ogBytes.subarray(0, 8))).toEqual([
+          0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+        ]);
+        const ogView = new DataView(ogBytes.buffer, ogBytes.byteOffset, ogBytes.byteLength);
+        expect(ogView.getUint32(16, false)).toBe(1200);
+        expect(ogView.getUint32(20, false)).toBe(630);
 
         const res11 = await exportBentoPng({
           stats: sample,

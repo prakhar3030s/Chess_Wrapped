@@ -1,8 +1,4 @@
-import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Phase1Shell } from '../src/components/Phase1Shell.js';
 import {
   buildCacheKey,
   CACHE_PREFIX,
@@ -11,6 +7,7 @@ import {
   readCachedSummary,
   writeCachedSummary,
 } from '../src/data/cache.js';
+import { compactOpponentsForCache, compactStatsForCache } from '../src/data/cacheCompaction.js';
 import * as chessComClient from '../src/data/chessComClient.js';
 import * as lichessClient from '../src/data/lichessClient.js';
 import { computeWrappedStats } from '../src/engine/forensics.js';
@@ -23,7 +20,6 @@ import {
   type WorkerRequestMessage,
   type WorkerResponseMessage,
 } from '../src/types/index.js';
-import { sfx } from '../src/utils/sfx.js';
 import { aggregateGamesInWorker, runWrappedInWorker } from '../src/workers/workerClient.js';
 import { runForensicsTask, WorkerTaskError } from '../src/workers/workerHandlers.js';
 
@@ -229,6 +225,73 @@ describe('M4: 24h Cache & Option-Aware Keys', () => {
     });
     expect(readCachedSummary(key)).toBeNull();
   });
+
+  it('compacts cached stats by stripping platformSpeedStats[*].history and capping opponents <= 500', () => {
+    const games = [
+      makeGame({
+        id: 'h-1',
+        platform: 'chesscom',
+        timeClass: 'blitz',
+        myRating: 1500,
+        timestamp: Date.UTC(2026, 4, 10, 12, 0),
+      }),
+      makeGame({
+        id: 'h-2',
+        platform: 'chesscom',
+        timeClass: 'blitz',
+        myRating: 1545,
+        timestamp: Date.UTC(2026, 4, 11, 12, 0),
+      }),
+    ];
+    const stats = computeWrappedStats({
+      chessComHandle: 'CompactUser',
+      year: 2026,
+      timeZone: 'UTC',
+      games,
+    });
+    expect(stats.platformSpeedStats['chesscom:blitz']?.history).toHaveLength(2);
+
+    const manyOpponents = Array.from({ length: 620 }, (_, i) => ({
+      oppName: `Opp_${i}`,
+      oppLower: `opp_${i}`,
+      platform: 'chesscom' as const,
+      games: (i % 10) + 1,
+      wins: 1,
+      draws: 0,
+      losses: 0,
+      scorePct: 100,
+      bySpeed: {
+        bullet: { w: 0, d: 0, l: 0 },
+        blitz: { w: 1, d: 0, l: 0 },
+        rapid: { w: 0, d: 0, l: 0 },
+        daily: { w: 0, d: 0, l: 0 },
+      },
+      lastTimestamp: Date.UTC(2026, 4, 1) + i * 1000,
+    }));
+
+    const compactedDirect = compactStatsForCache(stats);
+    expect(compactedDirect.platformSpeedStats['chesscom:blitz']?.history).toEqual([]);
+    expect(compactedDirect.platformSpeedStats['chesscom:blitz']?.peakRating).toBe(1545);
+    expect(compactedDirect.platformSpeedStats['chesscom:blitz']?.eloDelta).toBe(45);
+    // Original stats must remain unmutated
+    expect(stats.platformSpeedStats['chesscom:blitz']?.history).toHaveLength(2);
+
+    const compactedOpps = compactOpponentsForCache(manyOpponents);
+    expect(compactedOpps).toHaveLength(500);
+    expect(compactedOpps[0].games).toBe(10);
+
+    const key = buildCacheKey({ chessComUser: 'CompactUser', year: 2026, timeZone: 'UTC' });
+    const t0 = 1_700_000_000_000;
+    writeCachedSummary(key, stats, manyOpponents, t0);
+
+    const cached = readCachedSummary(key, t0 + 1000);
+    expect(cached).not.toBeNull();
+    expect(cached!.opponents).toHaveLength(500);
+    expect(cached!.stats.platformSpeedStats['chesscom:blitz']?.history).toEqual([]);
+    expect(cached!.stats.platformSpeedStats['chesscom:blitz']?.startRating).toBe(1500);
+    expect(cached!.stats.platformSpeedStats['chesscom:blitz']?.endRating).toBe(1545);
+    expect(cached!.stats.platformSpeedStats['chesscom:blitz']?.eloDelta).toBe(45);
+  });
 });
 
 describe('M4: Web Worker Handlers & Client Fallback', () => {
@@ -384,6 +447,122 @@ describe('M4: Web Worker Handlers & Client Fallback', () => {
         () => {},
       ),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('fetches dual handles concurrently via Promise.allSettled and preserves partial success with warnings', async () => {
+    let ccStarted = false;
+    let liStarted = false;
+    let bothStartedBeforeResolve = false;
+
+    let resolveCc!: (res: PlatformFetchResult) => void;
+    let resolveLi!: (res: PlatformFetchResult) => void;
+
+    vi.spyOn(chessComClient, 'fetchChessComGames').mockImplementation(
+      () =>
+        new Promise<PlatformFetchResult>((resolve) => {
+          ccStarted = true;
+          if (liStarted) bothStartedBeforeResolve = true;
+          resolveCc = resolve;
+        }),
+    );
+    vi.spyOn(lichessClient, 'fetchLichessGames').mockImplementation(
+      () =>
+        new Promise<PlatformFetchResult>((resolve) => {
+          liStarted = true;
+          if (ccStarted) bothStartedBeforeResolve = true;
+          resolveLi = resolve;
+        }),
+    );
+
+    const concurrentPromise = runForensicsTask(
+      {
+        type: 'RUN_WRAPPED',
+        requestId: 'run-concurrent',
+        payload: { chessComUser: 'cc_u', lichessUser: 'li_u', year: 2026, timeZone: 'UTC' },
+      },
+      () => {},
+    );
+
+    await Promise.resolve();
+    expect(ccStarted).toBe(true);
+    expect(liStarted).toBe(true);
+    expect(bothStartedBeforeResolve).toBe(true);
+
+    resolveCc({
+      profile: {
+        platform: 'chesscom',
+        username: 'cc_u',
+        displayName: 'cc_u',
+        url: 'https://www.chess.com/member/cc_u',
+      },
+      games: [makeGame({ id: 'cc-conc', platform: 'chesscom' })],
+      truncated: false,
+      warnings: [],
+    });
+    resolveLi({
+      profile: {
+        platform: 'lichess',
+        username: 'li_u',
+        displayName: 'li_u',
+        url: 'https://lichess.org/@/li_u',
+      },
+      games: [makeGame({ id: 'li-conc', platform: 'lichess' })],
+      truncated: false,
+      warnings: [],
+    });
+
+    const concurrentRes = await concurrentPromise;
+    expect(concurrentRes.stats.totalGames).toBe(2);
+    expect(concurrentRes.warnings).toEqual([]);
+
+    // Partial success: Chess.com rejects, Lichess succeeds -> preserves Lichess + warning
+    vi.spyOn(chessComClient, 'fetchChessComGames').mockRejectedValue(
+      new ApiClientError('API_ERROR', 'Chess.com 503', { status: 503, platform: 'chesscom' }),
+    );
+    vi.spyOn(lichessClient, 'fetchLichessGames').mockResolvedValue({
+      profile: {
+        platform: 'lichess',
+        username: 'li_only',
+        displayName: 'LichessHero',
+        url: 'https://lichess.org/@/li_only',
+      },
+      games: [makeGame({ id: 'li-surv', platform: 'lichess', oppName: 'LichessOpp' })],
+      truncated: false,
+      warnings: [],
+    });
+
+    const partialRes = await runForensicsTask(
+      {
+        type: 'RUN_WRAPPED',
+        requestId: 'run-partial-cc-fail',
+        payload: { chessComUser: 'broken_cc', lichessUser: 'li_only', year: 2026, timeZone: 'UTC' },
+      },
+      () => {},
+    );
+    expect(partialRes.stats.totalGames).toBe(1);
+    expect(partialRes.stats.lichessHandle).toBe('LichessHero');
+    expect(partialRes.stats.chessComHandle).toBe('');
+    expect(partialRes.warnings.some((w) => w.includes('Chess.com fetch failed'))).toBe(true);
+
+    // Total failure: both reject -> throws
+    vi.spyOn(lichessClient, 'fetchLichessGames').mockRejectedValue(
+      new ApiClientError('RATE_LIMITED', 'Lichess 429', { status: 429, platform: 'lichess' }),
+    );
+    await expect(
+      runForensicsTask(
+        {
+          type: 'RUN_WRAPPED',
+          requestId: 'run-both-fail',
+          payload: {
+            chessComUser: 'broken_cc',
+            lichessUser: 'broken_li',
+            year: 2026,
+            timeZone: 'UTC',
+          },
+        },
+        () => {},
+      ),
+    ).rejects.toMatchObject({ code: 'API_ERROR' });
   });
 
   it('falls back cleanly to main thread when Worker is undefined and supports cancel()', async () => {
@@ -543,68 +722,11 @@ describe('M4: Web Worker Handlers & Client Fallback', () => {
       undefined,
       true,
     );
-    const cancelReq = postedMessages[2];
+    expect(postedMessages).toHaveLength(3);
+    const cancelAssertion = expect(cancelTask.promise).rejects.toMatchObject({ code: 'ABORTED' });
     cancelTask.cancel();
-    expect(postedMessages[3]).toEqual({ type: 'CANCEL', requestId: cancelReq.requestId });
-    await expect(cancelTask.promise).rejects.toMatchObject({ code: 'ABORTED' });
-  });
-});
-
-describe('M4: Phase1Shell Component Integration', () => {
-  beforeEach(() => {
-    sfx.setEnabled(false);
-    sfx.dispose();
-  });
-
-  afterEach(() => {
-    cleanup();
-    sfx.setEnabled(false);
-    sfx.dispose();
-    vi.restoreAllMocks();
-  });
-
-  it('renders 4 theme switchers with WCAG AA status, muted SFX toggle, font readiness, and worker check', async () => {
-    render(createElement(Phase1Shell));
-
-    const shell = screen.getByTestId('phase1-shell');
-    expect(shell).toHaveAttribute('data-theme', 'neon');
-    expect(screen.getByTestId('contrast-badge')).toHaveTextContent('WCAG AA: PASS');
-
-    await waitFor(() => {
-      expect(screen.getByTestId('fonts-status')).toHaveTextContent('Ready');
-    });
-
-    // Switch through all 4 themes
-    for (const id of ['editorial', 'felt', 'midnight', 'neon'] as const) {
-      fireEvent.click(screen.getByTestId(`theme-btn-${id}`));
-      expect(shell).toHaveAttribute('data-theme', id);
-      expect(screen.getByTestId('contrast-badge')).toHaveTextContent('WCAG AA: PASS');
-    }
-
-    // SFX starts muted by default and toggles cleanly
-    const sfxBtn = screen.getByTestId('sfx-toggle');
-    expect(sfxBtn).toHaveTextContent('SFX: MUTED');
-    expect(sfx.isEnabled()).toBe(false);
-
-    const snapSpy = vi.spyOn(sfx, 'playPieceSnap');
-    const warnSpy = vi.spyOn(sfx, 'playLowTimeWarning');
-    const revealSpy = vi.spyOn(sfx, 'playRevealCadence');
-
-    fireEvent.click(sfxBtn);
-    expect(sfxBtn).toHaveTextContent('SFX: ON');
-    expect(sfx.isEnabled()).toBe(true);
-    expect(snapSpy).toHaveBeenCalled();
-
-    fireEvent.click(screen.getByTestId('sfx-piece-snap'));
-    fireEvent.click(screen.getByTestId('sfx-low-time'));
-    fireEvent.click(screen.getByTestId('sfx-reveal'));
-    expect(warnSpy).toHaveBeenCalledTimes(1);
-    expect(revealSpy).toHaveBeenCalledTimes(1);
-
-    // Worker smoke button runs main-thread fallback in jsdom
-    fireEvent.click(screen.getByTestId('worker-smoke-btn'));
-    await waitFor(() => {
-      expect(screen.getByTestId('worker-status')).toHaveTextContent('Ready (1 game');
-    });
+    expect(terminateMock).toHaveBeenCalledTimes(3);
+    expect(postedMessages).toHaveLength(3);
+    await cancelAssertion;
   });
 });

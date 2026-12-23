@@ -1,3 +1,5 @@
+import { DEFAULT_MAX_GAMES, LICHESS_API_BASE } from '../config/constants.js';
+import { getDefaultSeasonYear, getSeasonDateBoundsUtc } from '../config/season.js';
 import { normalizeOpening } from '../engine/openingNormalizer.js';
 import { summarizeClocksFromPlyClocks } from '../engine/pgnParser.js';
 import {
@@ -14,8 +16,6 @@ import {
 import { fetchWithRetry, isAbortError } from '../utils/retry.js';
 import { getYearDateRangeMs, resolveTimeZone } from '../utils/timezone.js';
 
-const LICHESS_API_BASE = 'https://lichess.org/api';
-const DEFAULT_MAX_GAMES = 10_000;
 const BOUNDARY_PAD_MS = 86_400_000;
 
 interface LichessUserResponse {
@@ -210,7 +210,7 @@ function wrapLichessError(error: unknown, signal?: AbortSignal): never {
  */
 export async function fetchLichessGames(
   username: string,
-  year: number,
+  year: number = getDefaultSeasonYear(),
   options?: FetchOptions,
   onProgress?: (p: WorkerProgressPayload) => void,
 ): Promise<PlatformFetchResult> {
@@ -228,6 +228,7 @@ export async function fetchLichessGames(
   const includeAborted = options?.includeAborted ?? false;
   const maxGames = options?.maxGames ?? DEFAULT_MAX_GAMES;
   const signal = options?.signal;
+  const fetchFn = options?.fetchFn;
 
   if (signal?.aborted) {
     throw new ApiClientError('ABORTED', 'Lichess fetch aborted', { platform: 'lichess' });
@@ -237,10 +238,14 @@ export async function fetchLichessGames(
 
   let profileRes: Response;
   try {
-    profileRes = await fetchWithRetry(`${LICHESS_API_BASE}/user/${encodedUser}`, {
-      headers: { Accept: 'application/json' },
-      signal,
-    });
+    profileRes = await fetchWithRetry(
+      `${LICHESS_API_BASE}/user/${encodedUser}`,
+      {
+        headers: { Accept: 'application/json' },
+        signal,
+      },
+      { fetchFn },
+    );
   } catch (error) {
     wrapLichessError(error, signal);
   }
@@ -274,7 +279,8 @@ export async function fetchLichessGames(
   };
 
   const tz = resolveTimeZone(options?.timeZone);
-  const { startMs, endMs } = getYearDateRangeMs(year, tz);
+  const { startMs, endMs } =
+    tz === 'UTC' ? getSeasonDateBoundsUtc(year) : getYearDateRangeMs(year, tz);
   const since = startMs - BOUNDARY_PAD_MS;
   const until = endMs + BOUNDARY_PAD_MS;
 
@@ -284,10 +290,14 @@ export async function fetchLichessGames(
 
   let streamRes: Response;
   try {
-    streamRes = await fetchWithRetry(streamUrl, {
-      headers: { Accept: 'application/x-ndjson' },
-      signal,
-    });
+    streamRes = await fetchWithRetry(
+      streamUrl,
+      {
+        headers: { Accept: 'application/x-ndjson' },
+        signal,
+      },
+      { fetchFn },
+    );
   } catch (error) {
     wrapLichessError(error, signal);
   }

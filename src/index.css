@@ -1,11 +1,11 @@
-@import '@fontsource/syne/700.css';
-@import '@fontsource/syne/800.css';
-@import '@fontsource/space-grotesk/500.css';
-@import '@fontsource/space-grotesk/700.css';
-@import '@fontsource/jetbrains-mono/500.css';
-@import '@fontsource/jetbrains-mono/700.css';
-@import '@fontsource/instrument-serif/400.css';
-@import '@fontsource/instrument-serif/400-italic.css';
+@import '@fontsource/syne/latin-700.css';
+@import '@fontsource/syne/latin-800.css';
+@import '@fontsource/space-grotesk/latin-500.css';
+@import '@fontsource/space-grotesk/latin-700.css';
+@import '@fontsource/jetbrains-mono/latin-500.css';
+@import '@fontsource/jetbrains-mono/latin-700.css';
+@import '@fontsource/instrument-serif/latin-400.css';
+@import '@fontsource/instrument-serif/latin-400-italic.css';
 
 @tailwind base;
 @tailwind components;
@@ -89,8 +89,11 @@ body {
 }
 
 .bg-chess-grid {
-  background-color: #0e0e10;
-  background-image: none;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 32px 32px;
+  background-color: transparent;
 }
 
 @keyframes blinkCursor {
@@ -137,29 +140,6 @@ body {
   animation: pulseBorder 1.5s infinite;
 }
 
-@keyframes expandScreenIn {
-  from {
-    opacity: 0;
-    transform: scale(0.92);
-    border-radius: 999px;
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-    border-radius: var(--expand-content-radius, 24px);
-  }
-}
-
-.animate-expand-screen {
-  animation: expandScreenIn var(--expand-duration, 300ms) cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .animate-expand-screen {
-    animation: none;
-  }
-}
-
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
@@ -167,4 +147,45 @@ body {
 
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+.cq-tile {
+  container-type: inline-size;
+  overflow: hidden;
+  min-width: 0;
+}
+
+.cq-stat-lg {
+  font-size: clamp(1.1rem, 20cqi, 3rem);
+}
+
+.cq-stat-md {
+  font-size: clamp(0.85rem, 19cqi, 1.5rem);
+}
+
+.cq-stat-hero {
+  font-size: clamp(2rem, 14cqi, 4.5rem);
+}
+
+.cq-stat-rule {
+  font-size: clamp(1.25rem, 9cqi, 3rem);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .animate-blink,
+  .animate-slide-in,
+  .animate-alert-border,
+  .animate-ping,
+  .animate-pulse {
+    animation: none !important;
+  }
 }

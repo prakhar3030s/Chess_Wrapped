@@ -1,11 +1,14 @@
+import { normalizeSeasonYear } from '../config/season.js';
+import { getSiteUrl } from '../config/site.js';
 import { THEME_ORDER } from '../themes/tokens.js';
-import type { ThemeId } from '../types';
+import type { LegendId, SeasonYear, ThemeId } from '../types/index.js';
 
 export interface WrappedUrlParams {
   cc: string;
   li: string;
-  y: 2025 | 2026;
+  y: SeasonYear;
   theme: ThemeId;
+  legend?: LegendId | null;
   hasExplicitHandle: boolean;
 }
 
@@ -15,21 +18,28 @@ export interface RivalryUrlParams {
   p1li: string;
   p2cc: string;
   p2li: string;
-  year: 2025 | 2026;
+  year: SeasonYear;
   theme: ThemeId;
   hasBothPlayers: boolean;
 }
 
 const VALID_THEMES: ReadonlySet<ThemeId> = new Set(THEME_ORDER);
+export const VALID_LEGEND_IDS: ReadonlySet<LegendId> = new Set([
+  'hikaru',
+  'gotham',
+  'magnus',
+  'rosen',
+]);
 
 function normalizeHandle(raw: string | null | undefined): string {
   if (!raw) return '';
   return raw.trim().replace(/^@+/, '').trim();
 }
 
-function normalizeYear(raw: number | string | null | undefined): 2025 | 2026 {
-  if (raw === 2025 || raw === '2025') return 2025;
-  return 2026;
+function normalizeLegendId(raw: string | null | undefined): LegendId | null {
+  if (!raw) return null;
+  const candidate = raw.trim().toLowerCase() as LegendId;
+  return VALID_LEGEND_IDS.has(candidate) ? candidate : null;
 }
 
 function normalizeTheme(raw: string | null | undefined): ThemeId {
@@ -45,7 +55,8 @@ export function parseWrappedSearchParams(search: string): WrappedUrlParams {
 
   const cc = normalizeHandle(sp.get('cc'));
   const li = normalizeHandle(sp.get('li'));
-  const y = normalizeYear(sp.get('y'));
+  const legend = normalizeLegendId(sp.get('legend'));
+  const y = normalizeSeasonYear(sp.get('y'));
   const theme = normalizeTheme(sp.get('theme'));
 
   return {
@@ -53,6 +64,7 @@ export function parseWrappedSearchParams(search: string): WrappedUrlParams {
     li,
     y,
     theme,
+    ...(legend ? { legend } : {}),
     hasExplicitHandle: Boolean(cc || li),
   };
 }
@@ -60,21 +72,27 @@ export function parseWrappedSearchParams(search: string): WrappedUrlParams {
 export function buildWrappedSearchParams(params: {
   cc?: string;
   li?: string;
+  legend?: LegendId | string | null;
   y?: number;
   theme?: ThemeId;
 }): string {
   const sp = new URLSearchParams();
   const cc = normalizeHandle(params.cc);
   const li = normalizeHandle(params.li);
+  const legend = normalizeLegendId(params.legend);
 
-  if (cc) {
-    sp.set('cc', cc);
-  }
-  if (li) {
-    sp.set('li', li);
+  if (legend) {
+    sp.set('legend', legend);
+  } else {
+    if (cc) {
+      sp.set('cc', cc);
+    }
+    if (li) {
+      sp.set('li', li);
+    }
   }
   if (params.y !== undefined) {
-    sp.set('y', String(normalizeYear(params.y)));
+    sp.set('y', String(normalizeSeasonYear(params.y)));
   }
   if (params.theme !== undefined) {
     sp.set('theme', normalizeTheme(params.theme));
@@ -87,6 +105,7 @@ export function buildWrappedSearchParams(params: {
 export function syncUrlSearchParams(params: {
   cc?: string;
   li?: string;
+  legend?: LegendId | string | null;
   y: number;
   theme: ThemeId;
 }): void {
@@ -111,7 +130,7 @@ function resolveOriginAndPathname(
         ? window.location?.origin
         : '';
   const cleanOrigin = rawOrigin && rawOrigin !== 'null' ? rawOrigin.trim().replace(/\/+$/, '') : '';
-  const origin = cleanOrigin || 'https://chesswrapped.com';
+  const origin = cleanOrigin || getSiteUrl();
 
   const rawPathname =
     rawPathnameInput !== undefined
@@ -128,6 +147,7 @@ function resolveOriginAndPathname(
 export function buildShareableWrappedUrl(params: {
   cc?: string;
   li?: string;
+  legend?: LegendId | string | null;
   y: number;
   theme: ThemeId;
   fallbackCc?: string;
@@ -140,6 +160,7 @@ export function buildShareableWrappedUrl(params: {
   const qs = buildWrappedSearchParams({
     cc,
     li,
+    legend: params.legend,
     y: params.y,
     theme: params.theme,
   });
@@ -160,7 +181,7 @@ export function parseRivalrySearchParams(search: string): RivalryUrlParams | nul
   const p1li = normalizeHandle(sp.get('p1li'));
   const p2cc = normalizeHandle(sp.get('p2cc'));
   const p2li = normalizeHandle(sp.get('p2li'));
-  const year = normalizeYear(sp.get('y'));
+  const year = normalizeSeasonYear(sp.get('y'));
   const theme = normalizeTheme(sp.get('theme'));
 
   return {
@@ -204,7 +225,7 @@ export function buildRivalrySearchParams(params: {
     sp.set('p2li', p2li);
   }
   if (params.y !== undefined) {
-    sp.set('y', String(normalizeYear(params.y)));
+    sp.set('y', String(normalizeSeasonYear(params.y)));
   }
   if (params.theme !== undefined) {
     sp.set('theme', normalizeTheme(params.theme));

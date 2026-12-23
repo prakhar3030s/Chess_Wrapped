@@ -1,18 +1,26 @@
 import type { FormEvent } from 'react';
+import {
+  getDefaultSeasonYear,
+  getSupportedSeasonYears,
+  normalizeSeasonYear,
+} from '../config/season.js';
 import { SAMPLE_LEGENDS, type SampleLegendEntry } from '../data/sampleLegends.js';
-import type { LegendDataSource, LegendId } from '../types/index.js';
+import { THEME_ORDER } from '../themes/tokens.js';
+import type { LegendDataSource, LegendId, SeasonYear } from '../types/index.js';
 import { sfx } from '../utils/sfx.js';
+import { FitText } from './FitText.js';
+import { RefreshIcon } from './Icons.js';
 
 export interface LandingViewProps {
   chessComInput: string;
   lichessInput: string;
-  seasonYear: 2025 | 2026;
+  seasonYear: SeasonYear;
   timeZone: string;
   errorMessage: string | null;
   isLoading: boolean;
   onChessComChange: (value: string) => void;
   onLichessChange: (value: string) => void;
-  onSeasonYearChange: (year: 2025 | 2026) => void;
+  onSeasonYearChange: (year: SeasonYear) => void;
   onSubmit: (e: FormEvent<HTMLFormElement>) => void;
   onSelectLegend: (legend: SampleLegendEntry) => void;
   legendEntries?: readonly SampleLegendEntry[];
@@ -24,7 +32,7 @@ export interface LandingViewProps {
 
 const FEATURE_BADGES = [
   '7-Slide Story',
-  '4 Bento Themes',
+  `${THEME_ORDER.length} Bento Themes`,
   '1:1 & 9:16 PNG Export',
   '2 AM Tilt Forensics',
 ] as const;
@@ -52,6 +60,8 @@ export function LandingView({
     return src === 'live' ? acc + 1 : acc;
   }, 0);
   const isAnyRefreshing = refreshingLegendId !== null && refreshingLegendId !== undefined;
+  const defaultSeasonYear = getDefaultSeasonYear();
+  const supportedSeasonYears = getSupportedSeasonYears();
   return (
     <section className="space-y-12">
       {/* Hero + Lookup Form Grid */}
@@ -62,7 +72,7 @@ export function LandingView({
             <span>●</span> {seasonYear} EDITION • CHESS.COM + LICHESS UNIFIED
           </div>
 
-          <h1 className="font-display font-extrabold text-4xl sm:text-6xl lg:text-[64px] leading-[0.95] tracking-tight uppercase text-ivory">
+          <h1 className="font-display font-extrabold text-[clamp(2rem,6vw,4rem)] leading-[0.95] tracking-tight uppercase text-ivory break-words">
             YOUR {seasonYear} IN <span className="text-limeclock">64 SQUARES.</span>
           </h1>
 
@@ -114,7 +124,11 @@ export function LandingView({
                   onChange={(e) => onChessComChange(e.target.value)}
                   placeholder="e.g. Hikaru, GothamChess"
                   autoComplete="off"
-                  className="w-full pl-8 pr-3 py-3 bg-neutral-900 border-2 border-neutral-700 focus:border-limeclock focus:outline-none font-mono text-sm text-ivory placeholder-neutral-500 rounded-sm transition-colors"
+                  spellCheck={false}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  maxLength={32}
+                  className="w-full pl-8 pr-3 py-3 bg-neutral-900 border-2 border-neutral-700 focus:border-limeclock focus:outline-none font-mono text-sm text-ivory placeholder-neutral-400 rounded-sm transition-colors"
                 />
               </div>
             </div>
@@ -127,7 +141,7 @@ export function LandingView({
                 Lichess Username
               </label>
               <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 font-mono text-xs text-cobalt font-bold">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 font-mono text-xs text-indigo-400 font-bold">
                   @
                 </span>
                 <input
@@ -138,7 +152,11 @@ export function LandingView({
                   onChange={(e) => onLichessChange(e.target.value)}
                   placeholder="e.g. DrNykterstein, EricRosen"
                   autoComplete="off"
-                  className="w-full pl-8 pr-3 py-3 bg-neutral-900 border-2 border-neutral-700 focus:border-cobalt focus:outline-none font-mono text-sm text-ivory placeholder-neutral-500 rounded-sm transition-colors"
+                  spellCheck={false}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  maxLength={32}
+                  className="w-full pl-8 pr-3 py-3 bg-neutral-900 border-2 border-neutral-700 focus:border-indigo-400 focus:outline-none font-mono text-sm text-ivory placeholder-neutral-400 rounded-sm transition-colors"
                 />
               </div>
             </div>
@@ -155,15 +173,18 @@ export function LandingView({
                   id="select-year"
                   data-testid="select-year"
                   value={String(seasonYear)}
-                  onChange={(e) => onSeasonYearChange(e.target.value === '2025' ? 2025 : 2026)}
+                  onChange={(e) => onSeasonYearChange(normalizeSeasonYear(e.target.value))}
                   className="w-full px-3 py-2.5 bg-neutral-900 border-2 border-neutral-700 focus:border-limeclock focus:outline-none font-mono text-sm text-ivory rounded-sm"
                 >
-                  <option value="2026">2026 (Current)</option>
-                  <option value="2025">2025 (Full Year)</option>
+                  {supportedSeasonYears.map((yr) => (
+                    <option key={yr} value={String(yr)}>
+                      {yr === defaultSeasonYear ? `${yr} (Current)` : `${yr} (Full Year)`}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div className="flex-1 text-right self-end pb-1">
-                <span className="font-mono text-[10px] text-neutral-500 uppercase block">
+                <span className="font-mono text-[10px] text-neutral-400 uppercase block">
                   Timezone
                 </span>
                 <span
@@ -195,9 +216,9 @@ export function LandingView({
             </button>
           </form>
 
-          <p className="font-mono text-[10px] text-neutral-500 mt-4 leading-relaxed">
-            * Fetches public game archives directly in your browser and caches a ~10KB summary
-            locally for 24h.
+          <p className="font-mono text-[10px] text-neutral-400 mt-4 leading-relaxed">
+            * Fetches public game archives directly in your browser and caches a summary locally for
+            24h.
           </p>
         </div>
       </div>
@@ -207,7 +228,7 @@ export function LandingView({
         <div className="flex flex-wrap items-end justify-between gap-3 mb-5 border-b-2 border-neutral-800 pb-3">
           <div>
             <span className="font-mono text-xs font-bold uppercase tracking-widest text-blitzamber">
-              INSTANT 0.1S PREVIEW
+              INSTANT PREVIEW
             </span>
             <h2 className="font-display font-extrabold text-2xl sm:text-3xl uppercase tracking-tight text-ivory mt-0.5">
               PRE-WRAPPED LEGENDS
@@ -225,7 +246,7 @@ export function LandingView({
             >
               {liveCount > 0
                 ? `LIVE: ${liveCount}/${legendEntries.length} REFRESHED`
-                : 'SAMPLE DATA (< 0.1S)'}
+                : 'DEMO SNAPSHOT'}
             </span>
             <span className="font-mono text-xs text-neutral-400 uppercase">
               TAP ANY LEGEND FOR STORY OR BENTO →
@@ -260,18 +281,13 @@ export function LandingView({
                   className="text-left p-4 flex-1 flex flex-col justify-between gap-3 cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-limeclock"
                 >
                   <div className="flex items-start justify-between gap-2 w-full">
-                    <div className="flex items-center gap-2">
-                      <img
-                        src={avatarSrc}
-                        alt={stats.displayName}
-                        width={40}
-                        height={40}
-                        className="w-10 h-10 rounded-sm border-2 border-ivory object-cover bg-pitch shrink-0"
-                      />
-                      <span className="px-1.5 py-0.5 bg-limeclock text-pitch font-display font-extrabold text-xs border border-ivory rounded-sm">
-                        {stats.monogram}
-                      </span>
-                    </div>
+                    <img
+                      src={avatarSrc}
+                      alt={stats.displayName}
+                      width={40}
+                      height={40}
+                      className="w-10 h-10 rounded-sm border-2 border-ivory object-cover bg-pitch shrink-0"
+                    />
                     <span
                       data-testid={`legend-source-badge-${legend.id}`}
                       className={`px-2 py-0.5 border font-mono text-[10px] font-bold uppercase rounded-sm text-right ${
@@ -280,14 +296,19 @@ export function LandingView({
                           : 'bg-neutral-900 border-blitzamber/60 text-blitzamber'
                       }`}
                     >
-                      {isLive ? 'LIVE • 2026' : 'SAMPLE • INSTANT DEMO'}
+                      {isLive ? `LIVE • ${stats.year}` : 'DEMO • ILLUSTRATIVE'}
                     </span>
                   </div>
 
-                  <div className="w-full">
-                    <div className="font-display font-extrabold text-lg uppercase text-ivory group-hover:text-limeclock transition-colors">
+                  <div className="w-full min-w-0">
+                    <FitText
+                      className="font-display font-extrabold text-lg uppercase text-ivory group-hover:text-limeclock transition-colors"
+                      minFontSizePx={12}
+                      maxFontSizePx={18}
+                      title={stats.displayName}
+                    >
                       {stats.displayName}
-                    </div>
+                    </FitText>
                     <div className="font-mono text-[11px] text-neutral-400 mt-0.5 truncate">
                       {handleParts.join(' • ')}
                     </div>
@@ -298,7 +319,7 @@ export function LandingView({
                       {stats.archetype.name}
                     </span>
                     <span className="font-mono text-[11px] text-neutral-300 font-bold shrink-0">
-                      {stats.totalGames.toLocaleString('en-US')} GM
+                      {stats.totalGames.toLocaleString('en-US')} GAMES
                     </span>
                   </div>
                 </button>
@@ -323,9 +344,16 @@ export function LandingView({
                       sfx.playClockTick();
                       onRefreshLegend?.(legend.id);
                     }}
-                    className="px-2.5 py-1 bg-neutral-900 border border-neutral-700 hover:border-blitzamber hover:text-blitzamber text-neutral-300 font-mono text-[10px] font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="px-2.5 py-1 bg-neutral-900 border border-neutral-700 hover:border-blitzamber hover:text-blitzamber text-neutral-300 font-mono text-[10px] font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1"
                   >
-                    {isThisRefreshing ? 'Refreshing…' : '↻ Refresh Live'}
+                    {isThisRefreshing ? (
+                      'Refreshing…'
+                    ) : (
+                      <>
+                        <RefreshIcon className="w-3 h-3" />
+                        <span>Refresh Live</span>
+                      </>
+                    )}
                   </button>
                 </div>
               </div>

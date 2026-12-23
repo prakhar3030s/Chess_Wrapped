@@ -365,7 +365,7 @@ describe('P3-M3: <BentoPreview /> Interactive Studio Controls & Actions', () => 
       expect(screen.getByTestId('copy-share-link-btn')).toHaveTextContent('✓ Link Copied');
     });
     expect(writeText).toHaveBeenCalledWith(
-      expect.stringContaining('?cc=Hikaru&li=GMHikaru&y=2026&theme=neon'),
+      expect.stringContaining('?legend=hikaru&y=2026&theme=neon'),
     );
     expect(onShowToast).toHaveBeenCalledWith('Share link copied to clipboard', 'lime');
 

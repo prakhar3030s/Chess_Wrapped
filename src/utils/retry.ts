@@ -3,6 +3,72 @@ export interface RetryOptions {
   baseDelayMs?: number;
   randomFn?: () => number;
   sleepFn?: (ms: number) => Promise<void>;
+  fetchFn?: typeof fetch;
+  timeoutMs?: number;
+  nowFn?: () => number;
+}
+
+const DEFAULT_TIMEOUT_MS = 15_000;
+const RETRYABLE_STATUSES: ReadonlySet<number> = new Set([429, 502, 503, 504]);
+
+function createAttemptSignal(
+  callerSignal: AbortSignal | undefined,
+  timeoutMs: number,
+): { signal: AbortSignal | undefined; cleanup: () => void } {
+  const hasTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0;
+  if (!hasTimeout) {
+    return { signal: callerSignal, cleanup: () => {} };
+  }
+
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    if (!callerSignal) {
+      return { signal: timeoutSignal, cleanup: () => {} };
+    }
+    if (typeof AbortSignal.any === 'function') {
+      return { signal: AbortSignal.any([callerSignal, timeoutSignal]), cleanup: () => {} };
+    }
+
+    const controller = new AbortController();
+    const onCallerAbort = () => controller.abort(callerSignal.reason);
+    const onTimeoutAbort = () => controller.abort(timeoutSignal.reason);
+
+    if (callerSignal.aborted) {
+      controller.abort(callerSignal.reason);
+    } else if (timeoutSignal.aborted) {
+      controller.abort(timeoutSignal.reason);
+    } else {
+      callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+      timeoutSignal.addEventListener('abort', onTimeoutAbort, { once: true });
+    }
+
+    return {
+      signal: controller.signal,
+      cleanup: () => {
+        callerSignal.removeEventListener('abort', onCallerAbort);
+        timeoutSignal.removeEventListener('abort', onTimeoutAbort);
+      },
+    };
+  }
+
+  const controller = new AbortController();
+  const onCallerAbort = () => controller.abort(callerSignal?.reason);
+  if (callerSignal?.aborted) {
+    controller.abort(callerSignal.reason);
+  } else {
+    callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+  }
+  const timer = setTimeout(() => {
+    controller.abort(new DOMException('The operation timed out.', 'TimeoutError'));
+  }, timeoutMs);
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      callerSignal?.removeEventListener('abort', onCallerAbort);
+    },
+  };
 }
 
 function createAbortError(): DOMException {
@@ -72,7 +138,7 @@ async function sleepWithAbort(
   }
 }
 
-function parseRetryAfterMs(headerValue: string | null): number | null {
+function parseRetryAfterMs(headerValue: string | null, nowMs: number = Date.now()): number | null {
   if (headerValue === null) {
     return null;
   }
@@ -80,16 +146,23 @@ function parseRetryAfterMs(headerValue: string | null): number | null {
   if (!trimmed) {
     return null;
   }
-  const seconds = Number(trimmed);
-  if (!Number.isFinite(seconds) || seconds < 0) {
-    return null;
+  if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    if (!Number.isFinite(seconds) || seconds < 0) {
+      return null;
+    }
+    return Math.min(30_000, seconds * 1000);
   }
-  return Math.min(30_000, seconds * 1000);
+  const parsedDateMs = Date.parse(trimmed);
+  if (Number.isFinite(parsedDateMs)) {
+    return Math.min(30_000, Math.max(0, parsedDateMs - nowMs));
+  }
+  return null;
 }
 
 /**
- * Performs `fetch` with exponential backoff + jitter on HTTP 429 responses,
- * honoring numeric `Retry-After` headers and `AbortSignal`.
+ * Performs `fetch` with exponential backoff + jitter on HTTP 429 and transient 502/503/504 responses,
+ * honoring numeric or HTTP-date `Retry-After` headers and `AbortSignal`.
  */
 export async function fetchWithRetry(
   url: string,
@@ -100,6 +173,9 @@ export async function fetchWithRetry(
   const baseDelayMs = opts?.baseDelayMs ?? 600;
   const randomFn = opts?.randomFn ?? Math.random;
   const sleepFn = opts?.sleepFn;
+  const activeFetch = opts?.fetchFn ?? globalThis.fetch;
+  const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const nowFn = opts?.nowFn ?? Date.now;
   const signal = init?.signal ?? undefined;
 
   for (let attempt = 0; ; attempt++) {
@@ -107,18 +183,25 @@ export async function fetchWithRetry(
       throw createAbortError();
     }
 
+    const { signal: attemptSignal, cleanup } = createAttemptSignal(signal, timeoutMs);
+    const attemptInit: RequestInit | undefined = attemptSignal
+      ? { ...init, signal: attemptSignal }
+      : init;
+
     let response: Response;
     try {
-      response = await fetch(url, init);
+      response = await activeFetch(url, attemptInit);
     } catch (error) {
       if (signal?.aborted || isAbortError(error)) {
         throw createAbortError();
       }
       throw error;
+    } finally {
+      cleanup();
     }
 
-    if (response.status === 429 && attempt < maxRetries) {
-      const retryAfterMs = parseRetryAfterMs(response.headers?.get('Retry-After') ?? null);
+    if (RETRYABLE_STATUSES.has(response.status) && attempt < maxRetries) {
+      const retryAfterMs = parseRetryAfterMs(response.headers?.get('Retry-After') ?? null, nowFn());
       const delayMs =
         retryAfterMs !== null
           ? retryAfterMs

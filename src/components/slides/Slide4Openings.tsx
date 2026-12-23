@@ -13,6 +13,7 @@ const BAR_COLORS = [
 
 export function Slide4Openings({ stats }: SlideProps) {
   const topOpenings = stats.openings.slice(0, 5);
+  const maxOpeningPct = Math.max(1, ...topOpenings.map((op) => Math.max(0, op.pct)));
   const signatureOpeningName = topOpenings[0]?.name;
 
   const signatureMoves = useMemo(() => {
@@ -56,7 +57,9 @@ export function Slide4Openings({ stats }: SlideProps) {
                 <div className="w-full h-3 bg-neutral-900 border border-neutral-700 rounded-sm overflow-hidden">
                   <div
                     className={`h-full ${BAR_COLORS[i % BAR_COLORS.length]}`}
-                    style={{ width: `${Math.min(100, Math.max(4, op.pct * 2.2))}%` }}
+                    style={{
+                      width: `${op.pct > 0 ? Math.min(100, Math.max(4, Math.round((op.pct / maxOpeningPct) * 100))) : 0}%`,
+                    }}
                   />
                 </div>
               </div>
@@ -94,7 +97,8 @@ export function Slide4Openings({ stats }: SlideProps) {
                 {stats.mostLethal.name}
               </div>
               <div className="font-mono text-xs text-neutral-300 mt-1">
-                {stats.mostLethal.winRate}% win rate ({stats.mostLethal.games} gm)
+                {stats.mostLethal.winRate}% win rate (
+                {stats.mostLethal.games.toLocaleString('en-US')} games)
               </div>
             </>
           ) : (

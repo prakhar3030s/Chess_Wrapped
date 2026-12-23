@@ -1,0 +1,21 @@
+{
+  "name": "Chess Wrapped",
+  "short_name": "Chess Wrapped",
+  "description": "Your Chess Year in 64 Squares. Unified Chess.com + Lichess stats, 2 AM tilt forensics, 7-slide story, and shareable bento cards.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0A0A0A",
+  "theme_color": "#0A0A0A",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}

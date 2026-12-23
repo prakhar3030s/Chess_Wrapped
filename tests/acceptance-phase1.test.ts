@@ -126,23 +126,20 @@ describe('Phase 1 Black-Box Acceptance Suite', () => {
   it('verifies index.html, src/index.css, and font readiness for all 4 required font families', async () => {
     const indexCssRaw = readSrcIndexCss();
 
-    // 1. Google Fonts preconnect & stylesheet in index.html
-    expect(indexHtmlRaw).toContain('https://fonts.googleapis.com');
-    expect(indexHtmlRaw).toContain('https://fonts.gstatic.com');
-    for (const fontParam of ['Syne', 'Space+Grotesk', 'JetBrains+Mono', 'Instrument+Serif']) {
-      expect(indexHtmlRaw).toContain(fontParam);
-    }
+    // 1. No external Google Fonts CDN links in index.html
+    expect(indexHtmlRaw).not.toContain('https://fonts.googleapis.com');
+    expect(indexHtmlRaw).not.toContain('https://fonts.gstatic.com');
 
-    // 2. Self-hosted @fontsource imports & CSS tokens in src/index.css
+    // 2. Self-hosted @fontsource latin-only imports & CSS tokens in src/index.css
     for (const pkg of [
-      '@fontsource/syne/700.css',
-      '@fontsource/syne/800.css',
-      '@fontsource/space-grotesk/500.css',
-      '@fontsource/space-grotesk/700.css',
-      '@fontsource/jetbrains-mono/500.css',
-      '@fontsource/jetbrains-mono/700.css',
-      '@fontsource/instrument-serif/400.css',
-      '@fontsource/instrument-serif/400-italic.css',
+      '@fontsource/syne/latin-700.css',
+      '@fontsource/syne/latin-800.css',
+      '@fontsource/space-grotesk/latin-500.css',
+      '@fontsource/space-grotesk/latin-700.css',
+      '@fontsource/jetbrains-mono/latin-500.css',
+      '@fontsource/jetbrains-mono/latin-700.css',
+      '@fontsource/instrument-serif/latin-400.css',
+      '@fontsource/instrument-serif/latin-400-italic.css',
     ]) {
       expect(indexCssRaw).toContain(pkg);
     }

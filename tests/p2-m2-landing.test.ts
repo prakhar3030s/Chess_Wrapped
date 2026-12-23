@@ -2,11 +2,13 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import indexHtmlRaw from '../index.html?raw';
 import { LandingView } from '../src/components/LandingView.js';
 import { LoadingOverlay } from '../src/components/LoadingOverlay.js';
 import { Navbar } from '../src/components/Navbar.js';
+import { getDefaultSeasonYear, getSupportedSeasonYears } from '../src/config/season.js';
 import { SAMPLE_LEGENDS } from '../src/data/sampleLegends.js';
-import { PALETTE } from '../src/themes/tokens.js';
+import { PALETTE, THEME_ORDER } from '../src/themes/tokens.js';
 import { sfx } from '../src/utils/sfx.js';
 
 function readSrcIndexCss(): string {
@@ -29,19 +31,22 @@ function readSrcIndexCss(): string {
 }
 
 describe('P2-M2: CSS Tokens, Brutalist Classes & Animations (src/index.css)', () => {
-  it('preserves Phase 1 @fontsource imports, CSS custom properties, PALETTE hexes, and adds Phase 2 classes', () => {
+  it('preserves self-hosted latin @fontsource imports, CSS custom properties, PALETTE hexes, and no external Google Fonts CDN', () => {
     const css = readSrcIndexCss();
     const cssLower = css.toLowerCase();
 
+    expect(indexHtmlRaw).not.toContain('https://fonts.googleapis.com');
+    expect(indexHtmlRaw).not.toContain('https://fonts.gstatic.com');
+
     for (const pkg of [
-      '@fontsource/syne/700.css',
-      '@fontsource/syne/800.css',
-      '@fontsource/space-grotesk/500.css',
-      '@fontsource/space-grotesk/700.css',
-      '@fontsource/jetbrains-mono/500.css',
-      '@fontsource/jetbrains-mono/700.css',
-      '@fontsource/instrument-serif/400.css',
-      '@fontsource/instrument-serif/400-italic.css',
+      '@fontsource/syne/latin-700.css',
+      '@fontsource/syne/latin-800.css',
+      '@fontsource/space-grotesk/latin-500.css',
+      '@fontsource/space-grotesk/latin-700.css',
+      '@fontsource/jetbrains-mono/latin-500.css',
+      '@fontsource/jetbrains-mono/latin-700.css',
+      '@fontsource/instrument-serif/latin-400.css',
+      '@fontsource/instrument-serif/latin-400-italic.css',
     ]) {
       expect(css).toContain(pkg);
     }
@@ -70,6 +75,7 @@ describe('P2-M2: CSS Tokens, Brutalist Classes & Animations (src/index.css)', ()
     expect(css).toContain('blinkCursor');
     expect(css).toContain('slideInUp');
     expect(css).toContain('pulseBorder');
+    expect(css).toContain('@media (prefers-reduced-motion: reduce)');
   });
 });
 
@@ -95,9 +101,12 @@ describe('P2-M2: Navbar Component', () => {
     );
 
     const homeBtn = screen.getByTestId('nav-home-btn');
-    expect(homeBtn).toHaveTextContent('♞');
+    expect(homeBtn.querySelector('svg')).not.toBeNull();
     expect(homeBtn).toHaveTextContent('CHESS WRAPPED // 2026');
     expect(homeBtn).toHaveTextContent('64 SQUARES • ZERO LOGIN');
+
+    const modeNav = screen.getByRole('navigation', { name: 'Mode navigation' });
+    expect(modeNav).toBeInTheDocument();
 
     fireEvent.click(homeBtn);
     expect(onGoHome).toHaveBeenCalledTimes(1);
@@ -114,7 +123,8 @@ describe('P2-M2: Navbar Component', () => {
 
     const sfxBtn = screen.getByTestId('sfx-toggle-btn');
     expect(sfxBtn).toHaveAttribute('aria-pressed', 'false');
-    expect(sfxBtn).toHaveTextContent('🔇 SFX: OFF');
+    expect(sfxBtn).toHaveTextContent('SFX: OFF');
+    expect(sfxBtn.querySelector('svg')).not.toBeNull();
     fireEvent.click(sfxBtn);
     expect(onToggleSfx).toHaveBeenCalledTimes(1);
 
@@ -131,7 +141,7 @@ describe('P2-M2: Navbar Component', () => {
     expect(screen.getByTestId('nav-home-btn')).toHaveTextContent('CHESS WRAPPED // 2025');
     expect(screen.getByTestId('nav-rivalry-btn')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('sfx-toggle-btn')).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByTestId('sfx-toggle-btn')).toHaveTextContent('🔊 SFX: ON');
+    expect(screen.getByTestId('sfx-toggle-btn')).toHaveTextContent('SFX: ON');
   });
 });
 
@@ -174,8 +184,11 @@ describe('P2-M2: LoadingOverlay Component', () => {
     const dialog = screen.getByTestId('loading-overlay');
     expect(dialog).toHaveAttribute('role', 'dialog');
     expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(dialog).toHaveTextContent('FETCHING GAMES');
+    expect(dialog).not.toHaveTextContent('LIVE API ENGINE');
     expect(dialog).toHaveTextContent('FETCHING 2026 ARCHIVES...');
-    expect(dialog).toHaveTextContent('Connecting to public Chess.com & Lichess endpoints...');
+    const statusReadout = screen.getByText('Connecting to public Chess.com & Lichess endpoints...');
+    expect(statusReadout).toHaveAttribute('aria-live', 'polite');
     expect(dialog).toHaveTextContent('0 GAMES PARSED');
     expect(dialog).toHaveTextContent('America/New_York');
     expect(screen.getByTestId('loader-clock')).toHaveTextContent('00:00.0');
@@ -183,8 +196,50 @@ describe('P2-M2: LoadingOverlay Component', () => {
     const progressBar = screen.getByRole('progressbar').firstElementChild as HTMLElement;
     expect(progressBar.style.width).toBe('10%');
 
-    fireEvent.click(screen.getByTestId('loader-cancel-btn'));
+    // Escape key triggers cancellation
+    fireEvent.keyDown(document, { key: 'Escape' });
     expect(onCancel).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId('loader-cancel-btn'));
+    expect(onCancel).toHaveBeenCalledTimes(2);
+  });
+
+  it('traps Tab focus inside LoadingOverlay, marks siblings inert/aria-hidden, and restores focus on close', () => {
+    const onCancel = vi.fn();
+
+    function Wrapper({ open }: { open: boolean }) {
+      return createElement(
+        'div',
+        null,
+        createElement('button', { type: 'button', 'data-testid': 'trigger-btn' }, 'Open'),
+        createElement(LoadingOverlay, {
+          isOpen: open,
+          year: 2026,
+          timeZone: 'UTC',
+          progress: null,
+          onCancel,
+        }),
+      );
+    }
+
+    const { rerender } = render(createElement(Wrapper, { open: false }));
+    const triggerBtn = screen.getByTestId('trigger-btn');
+    triggerBtn.focus();
+    expect(document.activeElement).toBe(triggerBtn);
+
+    rerender(createElement(Wrapper, { open: true }));
+    const cancelBtn = screen.getByTestId('loader-cancel-btn');
+    expect(document.activeElement).toBe(cancelBtn);
+    expect(triggerBtn).toHaveAttribute('aria-hidden', 'true');
+
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(document.activeElement).toBe(cancelBtn);
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(cancelBtn);
+
+    rerender(createElement(Wrapper, { open: false }));
+    expect(triggerBtn).not.toHaveAttribute('aria-hidden');
+    expect(document.activeElement).toBe(triggerBtn);
   });
 
   it('renders live progress payload, clamps minimum bar width to 8%, ticks clock, and cleans up intervals', () => {
@@ -309,12 +364,17 @@ describe('P2-M2: LandingView Component', () => {
     expect(screen.getByText('2 AM tilt spiral')).toBeInTheDocument();
     for (const badge of [
       '7-Slide Story',
-      '4 Bento Themes',
+      `${THEME_ORDER.length} Bento Themes`,
       '1:1 & 9:16 PNG Export',
       '2 AM Tilt Forensics',
     ]) {
       expect(screen.getByText(badge)).toBeInTheDocument();
     }
+
+    expect(screen.getByText(/caches a summary locally for 24h/i)).toBeInTheDocument();
+    expect(screen.queryByText(/~10KB/i)).toBeNull();
+    expect(screen.getByText('INSTANT PREVIEW')).toBeInTheDocument();
+    expect(screen.queryByText('INSTANT 0.1S PREVIEW')).toBeNull();
 
     const ccInput = screen.getByTestId('input-chesscom') as HTMLInputElement;
     const liInput = screen.getByTestId('input-lichess') as HTMLInputElement;
@@ -324,7 +384,19 @@ describe('P2-M2: LandingView Component', () => {
 
     expect(ccInput.value).toBe('Hikaru');
     expect(liInput.value).toBe('GMHikaru');
+    for (const inputEl of [ccInput, liInput]) {
+      expect(inputEl).toHaveAttribute('autocapitalize', 'none');
+      expect(inputEl).toHaveAttribute('autocorrect', 'off');
+      expect(inputEl).toHaveAttribute('maxlength', '32');
+      expect(inputEl).toHaveAttribute('spellcheck', 'false');
+    }
     expect(yearSelect.value).toBe('2026');
+    const defaultYear = getDefaultSeasonYear();
+    const expectedYearOptions = getSupportedSeasonYears().map((yr) => String(yr));
+    expect(Array.from(yearSelect.options).map((o) => o.value)).toEqual(expectedYearOptions);
+    expect(
+      Array.from(yearSelect.options).find((o) => o.value === String(defaultYear))?.textContent,
+    ).toBe(`${defaultYear} (Current)`);
     expect(tzBadge).toHaveTextContent('America/New_York');
     expect(submitBtn).toHaveTextContent('GENERATE MY 2026 →');
     expect(submitBtn).not.toBeDisabled();
@@ -390,11 +462,11 @@ describe('P2-M2: LandingView Component', () => {
 
     for (const legend of SAMPLE_LEGENDS) {
       const card = screen.getByTestId(`legend-card-${legend.id}`);
-      expect(card).toHaveTextContent(legend.stats.monogram);
-      expect(card).toHaveTextContent('INSTANT DEMO');
+      expect(card.querySelector('img')).not.toBeNull();
+      expect(card).toHaveTextContent('DEMO • ILLUSTRATIVE');
       expect(card).toHaveTextContent(legend.stats.displayName);
       expect(card).toHaveTextContent(legend.stats.archetype.name);
-      expect(card).toHaveTextContent(`${legend.stats.totalGames.toLocaleString('en-US')} GM`);
+      expect(card).toHaveTextContent(`${legend.stats.totalGames.toLocaleString('en-US')} GAMES`);
       if (legend.stats.chessComHandle) {
         expect(card).toHaveTextContent(`@${legend.stats.chessComHandle}`);
       }

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ChessWrappedStats } from '../../types/index.js';
+import { FitText } from '../FitText.js';
+import { CrownIcon } from '../Icons.js';
 
 export interface SlideProps {
   stats: ChessWrappedStats;
@@ -14,6 +16,15 @@ function shouldSkipCountAnimation(): boolean {
   } catch {
     return true;
   }
+}
+
+function getIdentityTitleSizeClass(name: string): string {
+  const len = name.trim().length;
+  if (len <= 8) return 'text-3xl sm:text-5xl';
+  if (len <= 11) return 'text-2xl sm:text-4xl';
+  if (len <= 15) return 'text-[clamp(1.05rem,4.6vw,2rem)]';
+  if (len <= 20) return 'text-[clamp(0.95rem,3.6vw,1.6rem)]';
+  return 'text-[clamp(0.85rem,2.9vw,1.3rem)]';
 }
 
 export function Slide1Identity({ stats }: SlideProps) {
@@ -56,31 +67,38 @@ export function Slide1Identity({ stats }: SlideProps) {
         <span className="animate-blink" aria-hidden="true">
           _
         </span>
-        <span className="text-neutral-500" aria-hidden="true">
+        <span className="text-neutral-400" aria-hidden="true">
           →
         </span>
-        <span aria-hidden="true">♔</span>
+        <CrownIcon className="w-4 h-4" />
       </div>
 
-      <div className="text-6xl sm:text-7xl leading-none select-none" aria-hidden="true">
-        ♔
+      <div className="flex justify-center" aria-hidden="true">
+        <CrownIcon className="w-16 h-16 sm:w-20 sm:h-20 text-ivory" />
       </div>
 
       <div className="space-y-1">
         <div className="font-mono text-xs uppercase tracking-[0.25em] text-neutral-400">
           01 // YOUR {stats.year} IDENTITY
         </div>
-        <h2 className="font-display font-extrabold text-3xl sm:text-5xl uppercase text-ivory break-words">
+        <FitText
+          as="h2"
+          className={`font-display font-extrabold ${getIdentityTitleSizeClass(stats.displayName)} leading-tight tracking-tight uppercase text-ivory`}
+          align="center"
+          minFontSizePx={14}
+          maxFontSizePx={48}
+          title={stats.displayName}
+        >
           {stats.displayName}
-        </h2>
+        </FitText>
         <div className="flex justify-center flex-wrap gap-2 pt-2 font-mono text-xs">
           {stats.chessComHandle && (
-            <span className="px-2.5 py-1 bg-limeclock text-pitch font-bold rounded-sm">
+            <span className="px-2.5 py-1 bg-limeclock text-pitch font-bold rounded-sm max-w-full break-all">
               CHESS.COM @{stats.chessComHandle}
             </span>
           )}
           {stats.lichessHandle && (
-            <span className="px-2.5 py-1 bg-cobalt text-ivory font-bold rounded-sm">
+            <span className="px-2.5 py-1 bg-cobalt text-ivory font-bold rounded-sm max-w-full break-all">
               LICHESS @{stats.lichessHandle}
             </span>
           )}
@@ -88,29 +106,40 @@ export function Slide1Identity({ stats }: SlideProps) {
       </div>
 
       <div className="grid grid-cols-2 gap-3 pt-4 max-w-md mx-auto">
-        <div className="p-4 bg-neutral-900 border-2 border-neutral-700 rounded-sm">
+        <div className="cq-tile p-3 sm:p-4 bg-neutral-900 border-2 border-neutral-700 rounded-sm overflow-hidden">
           <div className="font-mono text-[10px] uppercase text-neutral-400">TOTAL GAMES</div>
-          <div
-            data-testid="slide1-total-games"
-            className="font-display font-extrabold text-3xl text-limeclock mt-1"
+          <FitText
+            testId="slide1-total-games"
+            className="font-display font-extrabold cq-stat-md text-limeclock mt-1"
+            align="center"
+            minFontSizePx={14}
+            maxFontSizePx={30}
           >
-            {displayGames.toLocaleString()}
-          </div>
+            {displayGames.toLocaleString('en-US')}
+          </FitText>
           <div className="font-mono text-[10px] text-neutral-400 mt-1">
             {stats.winRate}% WIN RATE
           </div>
         </div>
 
-        <div className="p-4 bg-neutral-900 border-2 border-neutral-700 rounded-sm">
-          <div className="font-mono text-[10px] uppercase text-neutral-400">
-            PEAK {stats.peakFormat.toUpperCase()} • {peakPlatformLabel}
-          </div>
-          <div
-            data-testid="slide1-peak-rating"
-            className="font-display font-extrabold text-3xl text-lavender mt-1"
+        <div className="cq-tile p-3 sm:p-4 bg-neutral-900 border-2 border-neutral-700 rounded-sm overflow-hidden">
+          <FitText
+            className="font-mono text-[10px] uppercase text-neutral-400"
+            align="center"
+            minFontSizePx={7.5}
+            maxFontSizePx={10}
           >
-            {stats.peakRating > 0 ? stats.peakRating.toLocaleString() : 'UNRATED'}
-          </div>
+            PEAK {stats.peakFormat.toUpperCase()} • {peakPlatformLabel}
+          </FitText>
+          <FitText
+            testId="slide1-peak-rating"
+            className="font-display font-extrabold cq-stat-md text-lavender mt-1"
+            align="center"
+            minFontSizePx={14}
+            maxFontSizePx={30}
+          >
+            {stats.peakRating > 0 ? stats.peakRating.toLocaleString('en-US') : 'UNRATED'}
+          </FitText>
           <div className="font-mono text-[10px] text-neutral-400 mt-1">
             {stats.peakRating > 0
               ? `${stats.eloDelta >= 0 ? '+' : ''}${stats.eloDelta} ELO`

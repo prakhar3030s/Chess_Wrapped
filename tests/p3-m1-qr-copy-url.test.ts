@@ -1,5 +1,37 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  ALLOWED_AVATAR_HOSTS,
+  ARCHIVE_CONCURRENCY,
+  CACHE_TTL_MS,
+  CHESSCOM_API_BASE,
+  DEFAULT_MAX_GAMES,
+  EDGE_CACHE_TTL_SECONDS,
+  LICHESS_API_BASE,
+  MIDNIGHT_END_HOUR,
+  MIDNIGHT_START_HOUR,
+  MIDNIGHT_WINDOW_LABEL,
+  ONE_MORE_GAME_WINDOW_MS,
+  TILT_WINDOW_MS,
+} from '../src/config/constants';
+import {
+  getDefaultSeasonYear,
+  getSeasonDateBoundsUtc,
+  getSupportedSeasonYears,
+  isSupportedSeasonYear,
+  MIN_SEASON_YEAR,
+  normalizeSeasonYear,
+} from '../src/config/season';
+import {
+  CHESS_WRAPPED_USER_AGENT,
+  DEFAULT_SITE_URL,
+  getSiteUrl,
+  SITE_DISPLAY_HOST,
+  SITE_DOMAIN,
+  SITE_URL,
+} from '../src/config/site';
 import { SAMPLE_LEGENDS } from '../src/data/sampleLegends';
+import { handleOgEdgeRequest } from '../src/edge/ogHandler';
+import { handleWrappedEdgeRequest } from '../src/edge/wrappedHandler';
 import { getContrastRatio, getRelativeLuminance } from '../src/themes/contrast';
 import { THEME_ORDER, THEMES } from '../src/themes/tokens';
 import type { ArchetypeId, ChessWrappedStats, SpotlightMetricId, ThemeId } from '../src/types';
@@ -14,7 +46,11 @@ import {
   truncateDomText,
 } from '../src/utils/bentoCopy';
 import { generateQrMatrix, getQrThemeColors } from '../src/utils/qrCode';
-import { buildShareableWrappedUrl } from '../src/utils/urlParams';
+import {
+  buildShareableWrappedUrl,
+  buildWrappedSearchParams,
+  parseWrappedSearchParams,
+} from '../src/utils/urlParams';
 
 function makeStats(overrides: Partial<ChessWrappedStats> = {}): ChessWrappedStats {
   const base = structuredClone(SAMPLE_LEGENDS[0].stats);
@@ -548,5 +584,136 @@ describe('P3-M1: bentoCopy helpers', () => {
     expect(truncateDomText('Hello   World', 8)).toBe('Hello…');
     expect(truncateDomText('Hello', 1)).toBe('…');
     expect(truncateDomText('Hello', 0)).toBe('');
+  });
+});
+
+describe('P1-M3: Dynamic Season, Site, Constants Config & ?legend= URL Support', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('rolls over supported season years automatically on Jan 1 2027 and computes leap-year UTC bounds', () => {
+    expect(MIN_SEASON_YEAR).toBe(2025);
+
+    const dec2026 = new Date('2026-12-31T23:59:59.999Z');
+    expect(getDefaultSeasonYear(dec2026)).toBe(2026);
+    expect(getSupportedSeasonYears(dec2026)).toEqual([2026, 2025]);
+    expect(isSupportedSeasonYear(2026, dec2026)).toBe(true);
+    expect(isSupportedSeasonYear(2027, dec2026)).toBe(false);
+    expect(normalizeSeasonYear('2027', dec2026)).toBe(2026);
+
+    const jan2027 = new Date('2027-01-01T00:00:00.000Z');
+    expect(getDefaultSeasonYear(jan2027)).toBe(2027);
+    expect(getSupportedSeasonYears(jan2027)).toEqual([2027, 2026, 2025]);
+    expect(isSupportedSeasonYear(2027, jan2027)).toBe(true);
+    expect(isSupportedSeasonYear(2025, jan2027)).toBe(true);
+    expect(isSupportedSeasonYear(2024, jan2027)).toBe(false);
+    expect(normalizeSeasonYear('2027', jan2027)).toBe(2027);
+    expect(normalizeSeasonYear('2024', jan2027)).toBe(2027);
+    expect(normalizeSeasonYear('not-a-year', jan2027)).toBe(2027);
+
+    // Leap-year awareness
+    expect(getSeasonDateBoundsUtc(2026)).toEqual({
+      startMs: Date.UTC(2026, 0, 1, 0, 0, 0, 0),
+      endMs: Date.UTC(2026, 11, 31, 23, 59, 59, 999),
+      daysInYear: 365,
+    });
+    expect(getSeasonDateBoundsUtc(2028)).toEqual({
+      startMs: Date.UTC(2028, 0, 1, 0, 0, 0, 0),
+      endMs: Date.UTC(2028, 11, 31, 23, 59, 59, 999),
+      daysInYear: 366,
+    });
+
+    // Optional env override
+    vi.stubEnv('DEFAULT_SEASON_YEAR', '2028');
+    expect(getDefaultSeasonYear(dec2026)).toBe(2028);
+    expect(getSupportedSeasonYears(dec2026)).toEqual([2028, 2027, 2026, 2025]);
+  });
+
+  it('exposes site config, strips trailing slashes on SITE_URL override, and exports constants', () => {
+    expect(DEFAULT_SITE_URL).toBe('https://chesswrapped.com');
+    expect(SITE_URL).toBe('https://chesswrapped.com');
+    expect(SITE_DOMAIN).toBe('chesswrapped.com');
+    expect(SITE_DISPLAY_HOST).toBe('CHESSWRAPPED.COM');
+    expect(CHESS_WRAPPED_USER_AGENT).toBe('ChessWrapped/1.0.0 (+https://chesswrapped.com)');
+
+    vi.stubEnv('SITE_URL', 'https://wrapped.example.org///');
+    expect(getSiteUrl()).toBe('https://wrapped.example.org');
+
+    expect(CHESSCOM_API_BASE).toBe('https://api.chess.com/pub');
+    expect(LICHESS_API_BASE).toBe('https://lichess.org/api');
+    expect(DEFAULT_MAX_GAMES).toBe(10_000);
+    expect(ARCHIVE_CONCURRENCY).toBe(3);
+    expect(CACHE_TTL_MS).toBe(86_400_000);
+    expect(EDGE_CACHE_TTL_SECONDS).toBe(86_400);
+    expect(ALLOWED_AVATAR_HOSTS.has('images.chesscomfiles.com')).toBe(true);
+    expect(ALLOWED_AVATAR_HOSTS.has('chess.com')).toBe(true);
+    expect(ALLOWED_AVATAR_HOSTS.has('lichess1.org')).toBe(true);
+    expect(MIDNIGHT_START_HOUR).toBe(0);
+    expect(MIDNIGHT_END_HOUR).toBe(5);
+    expect(MIDNIGHT_WINDOW_LABEL).toBe('00-05H');
+    expect(TILT_WINDOW_MS).toBe(45 * 60 * 1000);
+    expect(ONE_MORE_GAME_WINDOW_MS).toBe(60 * 1000);
+  });
+
+  it('supports ?legend=<id> roundtrip and serializes legend instead of cc/li when set', () => {
+    const parsed = parseWrappedSearchParams('?legend=HIKARU&y=2025&theme=editorial');
+    expect(parsed).toEqual({
+      cc: '',
+      li: '',
+      legend: 'hikaru',
+      y: 2025,
+      theme: 'editorial',
+      hasExplicitHandle: false,
+    });
+
+    const invalidLegend = parseWrappedSearchParams('?legend=unknown_player&cc=Alice&y=2026');
+    expect(invalidLegend).toEqual({
+      cc: 'Alice',
+      li: '',
+      y: 2026,
+      theme: 'neon',
+      hasExplicitHandle: true,
+    });
+
+    expect(
+      buildWrappedSearchParams({
+        legend: 'magnus',
+        cc: 'MagnusCarlsen',
+        li: 'DrNykterstein',
+        y: 2026,
+        theme: 'cobalt-lime',
+      }),
+    ).toBe('?legend=magnus&y=2026&theme=cobalt-lime');
+
+    expect(
+      buildShareableWrappedUrl({
+        legend: 'rosen',
+        cc: 'IMRosen',
+        li: 'EricRosen',
+        y: 2026,
+        theme: 'felt',
+        origin: SITE_URL,
+        pathname: '/',
+      }),
+    ).toBe('https://chesswrapped.com/?legend=rosen&y=2026&theme=felt');
+  });
+
+  it('returns HTTP 400 on unsupported or non-numeric ?y= in both /api/wrapped and /api/og', async () => {
+    for (const badYear of ['abc', '2024', '2099', '2026.5', '']) {
+      const wrappedRes = await handleWrappedEdgeRequest(
+        new Request(
+          `https://chesswrapped.com/api/wrapped?cc=Hikaru&y=${encodeURIComponent(badYear)}`,
+        ),
+        { rateLimit: false },
+      );
+      expect(wrappedRes.status, `/api/wrapped y=${badYear}`).toBe(400);
+
+      const ogRes = await handleOgEdgeRequest(
+        new Request(`https://chesswrapped.com/api/og?cc=Hikaru&y=${encodeURIComponent(badYear)}`),
+        { rateLimit: false },
+      );
+      expect(ogRes.status, `/api/og y=${badYear}`).toBe(400);
+    }
   });
 });

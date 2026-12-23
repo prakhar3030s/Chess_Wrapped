@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getDefaultSeasonYear } from '../src/config/season';
+import { SITE_URL } from '../src/config/site';
 import { getLegendOpponents, getSampleLegendById } from '../src/data/sampleLegends';
 import { computeRivalryComparison } from '../src/engine/rivalry';
 import {
@@ -238,10 +240,14 @@ describe('Phase 4 M2: generateRivalryExportFilename & exportRivalryPosterPng', (
     expect(rendered).toContain(`${comparison.compatibility.score}%`);
     expect(rendered).toContain(`${comparison.compatibility.chaosScore}%`);
     expect(rendered).toContain('PEAK ELO & VOLUME');
-    expect(rendered).toContain('MIDNIGHT TILT (00-04H)');
+    expect(rendered).toContain('MIDNIGHT TILT (00-05H)');
     expect(rendered).toContain('FLAG KINGS');
     expect(rendered).toContain('OPENING CLASH');
-    expect(rendered).toContain('OFFICIAL RIVALRY VERDICT');
+    expect(rendered).toContain('DEMO SNAPSHOT • ILLUSTRATIVE DATA');
+    expect(rendered).toContain('DEMO SNAPSHOT • ILLUSTRATIVE MATCHUP');
+    expect(rendered).toContain('DEMO RIVALRY VERDICT (ILLUSTRATIVE)');
+    expect(rendered.some((t) => /\bGAMES\b/.test(t))).toBe(true);
+    expect(rendered.some((t) => /\bGM\b/.test(t))).toBe(false);
   });
 
   it('draws 9:16 1080x1920 poster with header, centered 1000x1000 card at (40,340), and dark-on-light QR footer', async () => {
@@ -284,6 +290,9 @@ describe('Phase 4 M2: generateRivalryExportFilename & exportRivalryPosterPng', (
     );
     expect(eyebrow).toBeDefined();
     expect(eyebrow!.y).toBeLessThanOrEqual(320);
+    expect(mockCanvasCtx.fillTexts.map((t) => t.text)).toContain(
+      'DEMO SNAPSHOT • ILLUSTRATIVE DATA',
+    );
 
     // Italic serif SafeBounds measurement must NOT happen with textAlign === 'center'
     const centeredItalicMeasures = mockCanvasCtx.measureCalls.filter(
@@ -323,7 +332,7 @@ describe('Phase 4 M2: generateRivalryExportFilename & exportRivalryPosterPng', (
     expect(qrModules.length).toBeGreaterThan(100);
   });
 
-  it('handles midnightWinRate === null (N/A / 0 GM, never null%), empty openings (Unclassified), cross-platform showdown, and long handle clamping', async () => {
+  it('handles midnightWinRate === null (N/A / 0 GAMES, never null%), empty openings (Unclassified), cross-platform showdown, and long handle clamping', async () => {
     Object.defineProperty(document, 'fonts', {
       configurable: true,
       value: {
@@ -341,6 +350,8 @@ describe('Phase 4 M2: generateRivalryExportFilename & exportRivalryPosterPng', (
     const baseStats = structuredClone(getSampleLegendById('hikaru')!.stats);
     const p1Stats: ChessWrappedStats = {
       ...structuredClone(baseStats),
+      isLegend: false,
+      dataSource: 'live',
       displayName: 'UltraLongGrandmasterUsernameThatShouldBeClampedSafely2026',
       chessComHandle: 'UltraLongGrandmasterUsernameThatShouldBeClampedSafely2026',
       lichessHandle: '',
@@ -352,6 +363,8 @@ describe('Phase 4 M2: generateRivalryExportFilename & exportRivalryPosterPng', (
     };
     const p2Stats: ChessWrappedStats = {
       ...structuredClone(baseStats),
+      isLegend: false,
+      dataSource: 'live',
       displayName: 'AnotherIncrediblyLongLichessHandleForTestingOverflowGuards',
       chessComHandle: '',
       lichessHandle: 'AnotherIncrediblyLongLichessHandleForTestingOverflowGuards',
@@ -380,9 +393,12 @@ describe('Phase 4 M2: generateRivalryExportFilename & exportRivalryPosterPng', (
     const joined = rendered.join('\n');
 
     expect(joined).not.toContain('null%');
-    expect(joined).toContain('N/A (0 GM)');
+    expect(joined).toContain('N/A (0 GAMES)');
+    expect(joined).not.toContain('0 GM');
     expect(rendered.filter((t) => t === 'Unclassified')).toHaveLength(2);
     expect(joined).toContain('CROSS-PLATFORM');
+    expect(rendered).toContain('OFFICIAL RIVALRY VERDICT');
+    expect(rendered).not.toContain('DEMO SNAPSHOT • ILLUSTRATIVE DATA');
 
     // Long display names must be clamped with ellipsis instead of overflowing
     expect(rendered.some((t) => t.endsWith('…') && t.startsWith('UltraLong'))).toBe(true);
@@ -450,7 +466,7 @@ describe('Phase 4 M2: Rivalry URL Params & Solo Regression Check', () => {
       p1li: '',
       p2cc: '',
       p2li: '',
-      year: 2026,
+      year: getDefaultSeasonYear(),
       theme: 'neon',
       hasBothPlayers: false,
     });
@@ -501,7 +517,7 @@ describe('Phase 4 M2: Rivalry URL Params & Solo Regression Check', () => {
       pathname: '',
     });
     expect(fallbackOriginUrl).toBe(
-      'https://chesswrapped.com/?mode=rivalry&p1li=DrNykterstein&p2li=GMHikaru&y=2026&theme=neon',
+      `${SITE_URL}/?mode=rivalry&p1li=DrNykterstein&p2li=GMHikaru&y=${getDefaultSeasonYear()}&theme=neon`,
     );
   });
 

@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { SITE_DISPLAY_HOST } from '../config/site.js';
 import {
   CarbonGlassCard,
   EditorialPosterCard,
   HeroGridCard,
   PopBentoCard,
 } from './BentoCardLayouts.js';
+import { FitText } from './FitText.js';
 import { THEMES } from '../themes/tokens.js';
 import type { ChessWrappedStats, CopyMode, SpotlightMetricId, ThemeId } from '../types/index.js';
 import {
@@ -27,6 +29,21 @@ export interface BentoCardProps {
   testId?: string;
 }
 
+function isDemoStats(stats: Pick<ChessWrappedStats, 'isLegend' | 'dataSource'>): boolean {
+  return Boolean(stats.isLegend && stats.dataSource !== 'live');
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const cleaned = hex.trim().replace(/^#/, '');
+  if (/^[0-9a-fA-F]{6}$/.test(cleaned)) {
+    const r = parseInt(cleaned.slice(0, 2), 16);
+    const g = parseInt(cleaned.slice(2, 4), 16);
+    const b = parseInt(cleaned.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  return `rgba(255, 255, 255, ${alpha})`;
+}
+
 export function BentoCard({
   stats,
   themeId,
@@ -35,16 +52,14 @@ export function BentoCard({
   showShadow = true,
   testId,
 }: BentoCardProps) {
-  const [imgError, setImgError] = useState(false);
-
-  useEffect(() => {
-    setImgError(false);
-  }, [stats.avatarUrl]);
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
+  const imgError = Boolean(stats.avatarUrl && failedAvatarUrl === stats.avatarUrl);
 
   const theme = THEMES[themeId];
+  const isDemo = isDemoStats(stats);
   const copy = getBentoCopyConfig(stats, copyMode);
   const spotlightData = getSpotlightTileData(stats, spotlight, copyMode);
-  const bannerLabelColor = getBannerLabelColor(theme);
+  const bannerLabelColor = theme.bannerLabelColor ?? getBannerLabelColor(theme);
 
   const handlesText = formatHandlesText(stats);
   const platformSplitText = formatPlatformSplitText(stats);
@@ -73,7 +88,7 @@ export function BentoCard({
       copy,
       spotlightData,
       showAvatarImg,
-      onAvatarError: () => setImgError(true),
+      onAvatarError: () => setFailedAvatarUrl(stats.avatarUrl ?? null),
       showShadow,
       testId,
     };
@@ -103,7 +118,7 @@ export function BentoCard({
       {/* Slot 1: Header */}
       <div
         style={{ borderColor: theme.border }}
-        className="flex items-center justify-between gap-2 pb-3 mb-3 border-b-2"
+        className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b-2"
       >
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <div
@@ -118,7 +133,7 @@ export function BentoCard({
               <img
                 src={stats.avatarUrl}
                 alt={stats.displayName}
-                onError={() => setImgError(true)}
+                onError={() => setFailedAvatarUrl(stats.avatarUrl ?? null)}
                 className="w-full h-full object-cover"
               />
             ) : (
@@ -126,8 +141,23 @@ export function BentoCard({
             )}
           </div>
           <div className="min-w-0 flex-1">
-            <div className="font-display font-extrabold text-base sm:text-lg leading-none uppercase">
-              MY {stats.year}
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-display font-extrabold text-base sm:text-lg leading-none uppercase">
+                MY {stats.year}
+              </span>
+              {isDemo && (
+                <span
+                  data-testid="bento-demo-badge"
+                  style={{
+                    backgroundColor: theme.amberBg,
+                    color: theme.amberText,
+                    borderColor: theme.border,
+                  }}
+                  className="px-1.5 py-0.5 rounded-sm font-mono text-[9px] font-bold uppercase tracking-wider border whitespace-nowrap"
+                >
+                  DEMO SNAPSHOT
+                </span>
+              )}
             </div>
             <div
               style={{ color: theme.muted }}
@@ -145,7 +175,7 @@ export function BentoCard({
             borderColor: theme.border,
             color: theme.text,
           }}
-          className="shrink-0 px-2.5 py-1 rounded-sm font-mono text-[11px] font-bold uppercase border"
+          className="shrink-0 max-w-full px-2.5 py-1 rounded-sm font-mono text-[10px] sm:text-[11px] font-bold uppercase border whitespace-nowrap"
         >
           {peakBadgeText}
         </div>
@@ -160,21 +190,27 @@ export function BentoCard({
             color: theme.limeText,
             borderColor: theme.border,
           }}
-          className="p-3.5 rounded-sm border-2 flex flex-col justify-between min-w-0"
+          className="cq-tile p-3.5 rounded-sm border-2 flex flex-col justify-between min-w-0 overflow-hidden"
         >
-          <div className="min-w-0">
+          <div className="min-w-0 space-y-1">
             <div className="font-mono text-[10px] font-bold uppercase tracking-widest opacity-80">
               GAMES PLAYED
             </div>
-            <div className="font-display font-extrabold text-4xl sm:text-5xl leading-none mt-1">
-              {stats.totalGames.toLocaleString()}
-            </div>
-            <div
-              className="font-mono text-[10px] font-bold mt-1 opacity-80 truncate"
+            <FitText
+              className="font-display font-extrabold cq-stat-lg leading-none"
+              minFontSizePx={16}
+              maxFontSizePx={48}
+            >
+              {stats.totalGames.toLocaleString('en-US')}
+            </FitText>
+            <FitText
+              className="font-mono text-[10px] font-bold opacity-80"
+              minFontSizePx={8}
+              maxFontSizePx={11}
               title={platformSplitText}
             >
               {platformSplitText}
-            </div>
+            </FitText>
           </div>
 
           <div
@@ -190,7 +226,7 @@ export function BentoCard({
                 <div
                   key={idx}
                   data-testid={`bento-month-bar-${idx}`}
-                  title={`Month ${idx + 1}: ${count.toLocaleString()} games`}
+                  title={`Month ${idx + 1}: ${count.toLocaleString('en-US')} games`}
                   style={{
                     height: heightValue,
                     backgroundColor: theme.limeText,
@@ -210,39 +246,56 @@ export function BentoCard({
             color: theme.redText,
             borderColor: theme.border,
           }}
-          className="p-3.5 rounded-sm border-2 flex flex-col justify-between min-w-0"
+          className="cq-tile p-3.5 rounded-sm border-2 flex flex-col justify-between min-w-0 overflow-hidden"
         >
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="font-mono text-[10px] font-bold uppercase tracking-widest opacity-85 truncate">
-                {copy.winTileLabel}
+          <div className="min-w-0 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <div className="min-w-0 flex-1">
+                <FitText
+                  className="font-mono text-[10px] font-bold uppercase tracking-widest opacity-85"
+                  minFontSizePx={7.5}
+                  maxFontSizePx={10}
+                  title={copy.winTileLabel}
+                >
+                  {copy.winTileLabel}
+                </FitText>
               </div>
-              <div className="font-display font-extrabold text-4xl sm:text-5xl leading-none mt-1">
-                {stats.winRate}%
-              </div>
+              <span
+                style={{ borderColor: 'currentColor' }}
+                className="shrink-0 px-1.5 sm:px-2 py-0.5 rounded-sm font-mono text-[10px] sm:text-xs font-bold border whitespace-nowrap"
+              >
+                {eloDeltaPill}
+              </span>
             </div>
-            <span
-              style={{ borderColor: 'currentColor' }}
-              className="shrink-0 px-2 py-0.5 rounded-sm font-mono text-xs font-bold border"
+            <FitText
+              className="font-display font-extrabold cq-stat-lg leading-none"
+              minFontSizePx={16}
+              maxFontSizePx={48}
             >
-              {eloDeltaPill}
-            </span>
+              {stats.winRate}%
+            </FitText>
           </div>
 
           <div
             style={{
-              borderColor: theme.id === 'neon' ? 'rgba(10,10,10,0.22)' : 'rgba(255,255,255,0.28)',
+              borderColor: hexToRgba(theme.redText, theme.dividerAlpha ?? 0.25),
             }}
-            className="mt-4 pt-2 border-t font-mono text-[11px] font-bold truncate"
-            title={copy.winTileFooter}
+            className="mt-4 pt-2 border-t min-w-0"
           >
-            {copy.winTileFooter}
+            <FitText
+              className="font-mono text-[11px] font-bold"
+              minFontSizePx={8}
+              maxFontSizePx={11}
+              title={copy.winTileFooter}
+            >
+              {copy.winTileFooter}
+            </FitText>
           </div>
         </div>
       </div>
 
       {/* Slot 4: Middle Row 3x */}
-      <div className="grid grid-cols-3 gap-2.5 sm:gap-3 mb-3">
+      <div className="grid grid-cols-3 gap-2 sm:gap-3 mb-3">
         {/* Left: PEAK ELO */}
         <div
           style={{
@@ -250,18 +303,31 @@ export function BentoCard({
             color: theme.lavText,
             borderColor: theme.border,
           }}
-          className="p-3 rounded-sm border-2 min-w-0"
+          className="cq-tile p-2.5 sm:p-3 rounded-sm border-2 min-w-0 overflow-hidden space-y-1"
         >
-          <div className="font-mono text-[9px] sm:text-[10px] font-bold uppercase tracking-wider opacity-80 truncate">
+          <FitText
+            className="font-mono text-[9px] sm:text-[10px] font-bold uppercase tracking-wider opacity-80"
+            minFontSizePx={7}
+            maxFontSizePx={10}
+          >
             PEAK ELO
-          </div>
-          <div className="font-display font-extrabold text-xl sm:text-2xl leading-tight mt-1 truncate">
-            {stats.peakRating > 0 ? stats.peakRating.toLocaleString() : 'UNRATED'}
-          </div>
-          <div className="font-mono text-[10px] font-bold opacity-80 uppercase truncate">
+          </FitText>
+          <FitText
+            className="font-display font-extrabold cq-stat-md leading-tight"
+            minFontSizePx={11}
+            maxFontSizePx={24}
+          >
+            {stats.peakRating > 0 ? stats.peakRating.toLocaleString('en-US') : 'UNRATED'}
+          </FitText>
+          <FitText
+            className="font-mono text-[10px] font-bold opacity-80 uppercase"
+            minFontSizePx={7}
+            maxFontSizePx={10}
+            title={`${stats.peakFormat.toUpperCase()} • ${stats.peakPlatform === 'lichess' ? 'LICHESS' : 'CHESS.COM'}`}
+          >
             {stats.peakFormat.toUpperCase()} •{' '}
             {stats.peakPlatform === 'lichess' ? 'LICHESS' : 'CHESS.COM'}
-          </div>
+          </FitText>
         </div>
 
         {/* Center: TOTAL MOVES */}
@@ -271,17 +337,30 @@ export function BentoCard({
             color: theme.amberText,
             borderColor: theme.border,
           }}
-          className="p-3 rounded-sm border-2 min-w-0"
+          className="cq-tile p-2.5 sm:p-3 rounded-sm border-2 min-w-0 overflow-hidden space-y-1"
         >
-          <div className="font-mono text-[9px] sm:text-[10px] font-bold uppercase tracking-wider opacity-80 truncate">
+          <FitText
+            className="font-mono text-[9px] sm:text-[10px] font-bold uppercase tracking-wider opacity-80"
+            minFontSizePx={7}
+            maxFontSizePx={10}
+          >
             TOTAL MOVES
-          </div>
-          <div className="font-display font-extrabold text-xl sm:text-2xl leading-tight mt-1 truncate">
+          </FitText>
+          <FitText
+            className="font-display font-extrabold cq-stat-md leading-tight"
+            minFontSizePx={11}
+            maxFontSizePx={24}
+          >
             {formatCompactMoves(stats.totalMoves)}
-          </div>
-          <div className="font-mono text-[10px] font-bold opacity-80 truncate">
-            {stats.avgMoves}/GM • {stats.pawnKm}KM
-          </div>
+          </FitText>
+          <FitText
+            className="font-mono text-[10px] font-bold opacity-80"
+            minFontSizePx={7}
+            maxFontSizePx={10}
+            title={`${stats.avgMoves}/GAME • ${stats.pawnKm}KM`}
+          >
+            {stats.avgMoves}/GAME • {stats.pawnKm}KM
+          </FitText>
         </div>
 
         {/* Right: Customizable Spotlight Tile */}
@@ -292,20 +371,31 @@ export function BentoCard({
             color: theme.cobaltText,
             borderColor: theme.border,
           }}
-          className="p-3 rounded-sm border-2 min-w-0"
+          className="cq-tile p-2.5 sm:p-3 rounded-sm border-2 min-w-0 overflow-hidden space-y-1"
         >
-          <div className="font-mono text-[9px] sm:text-[10px] font-bold uppercase tracking-wider opacity-80 truncate">
+          <FitText
+            className="font-mono text-[9px] sm:text-[10px] font-bold uppercase tracking-wider opacity-80"
+            minFontSizePx={7}
+            maxFontSizePx={10}
+            title={spotlightData.label}
+          >
             {spotlightData.label}
-          </div>
-          <div className="font-display font-extrabold text-xl sm:text-2xl leading-tight mt-1 truncate">
+          </FitText>
+          <FitText
+            className="font-display font-extrabold cq-stat-md leading-tight"
+            minFontSizePx={11}
+            maxFontSizePx={24}
+          >
             {spotlightData.value}
-          </div>
-          <div
-            className="font-mono text-[10px] font-bold opacity-85 truncate"
+          </FitText>
+          <FitText
+            className="font-mono text-[10px] font-bold opacity-85"
+            minFontSizePx={7}
+            maxFontSizePx={10}
             title={spotlightData.sublabel}
           >
             {spotlightData.sublabel}
-          </div>
+          </FitText>
         </div>
       </div>
 
@@ -376,34 +466,41 @@ export function BentoCard({
       <div
         data-testid="bento-editorial-banner"
         style={{ backgroundColor: theme.bannerBg, borderColor: theme.border }}
-        className="px-4 py-3 rounded-sm border-2 mb-3 flex flex-wrap items-center justify-between gap-2 overflow-visible"
+        className="px-4 py-3 rounded-sm border-2 mb-3 flex items-center justify-between gap-3 min-w-0 overflow-visible"
       >
         <span
           style={{ color: bannerLabelColor }}
-          className="font-mono text-[11px] font-bold uppercase tracking-[0.2em]"
+          className="font-mono text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.2em] shrink-0"
         >
           {copy.bannerLabel}
         </span>
-        <span
-          data-testid="bento-banner-archetype"
-          style={{ color: theme.bannerText }}
-          className="font-serif italic text-2xl sm:text-3xl leading-none pr-2"
-        >
-          {copy.archetypeTitle}
-        </span>
+        <div className="min-w-0 flex-1">
+          <FitText
+            as="span"
+            testId="bento-banner-archetype"
+            style={{ color: theme.bannerText }}
+            className="font-serif italic text-2xl sm:text-3xl leading-none pr-2"
+            align="right"
+            minFontSizePx={14}
+            maxFontSizePx={30}
+            italicPadPx={8}
+          >
+            {copy.archetypeTitle}
+          </FitText>
+        </div>
       </div>
 
       {/* Slot 7: Bottom Matrix (53x7 Heatmap + Hours Played) */}
       <div
         style={{ backgroundColor: theme.surface, borderColor: theme.border }}
-        className="p-3 rounded-sm border-2 mb-3"
+        className="p-3 rounded-sm border-2 mb-3 min-w-0 overflow-hidden"
       >
         <div
           style={{ color: theme.muted }}
-          className="flex items-center justify-between font-mono text-[10px] font-bold uppercase tracking-widest mb-2"
+          className="flex flex-wrap items-center justify-between gap-1 font-mono text-[10px] font-bold uppercase tracking-widest mb-2"
         >
           <span>{cols}-WEEK BOARD MATRIX</span>
-          <span>{stats.hoursPlayed.toLocaleString()} HRS PLAYED</span>
+          <span>{stats.hoursPlayed.toLocaleString('en-US')} HRS PLAYED</span>
         </div>
 
         {hasMatrix ? (
@@ -481,7 +578,9 @@ export function BentoCard({
         style={{ color: theme.muted }}
         className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-widest pt-1"
       >
-        <span className="shrink-0">CHESSWRAPPED.COM // {stats.year}</span>
+        <span className="shrink-0">
+          {SITE_DISPLAY_HOST} // {stats.year}
+        </span>
         <span className="truncate text-right min-w-0" title={stats.timeZone}>
           {stats.timeZone}
         </span>

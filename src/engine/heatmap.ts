@@ -1,5 +1,5 @@
-import type { NormalizedGame } from '../types';
-import { getLocalDateParts, resolveTimeZone, type LocalDateParts } from '../utils/timezone';
+import type { NormalizedGame } from '../types/index.js';
+import { getLocalDateParts, resolveTimeZone, type LocalDateParts } from '../utils/timezone.js';
 
 export interface CalendarHeatmapResult {
   monthlyCounts: number[];

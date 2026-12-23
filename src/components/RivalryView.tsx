@@ -1,4 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { DEFAULT_MAX_GAMES } from '../config/constants.js';
+import { getSupportedSeasonYears, normalizeSeasonYear } from '../config/season.js';
 import { triggerPngDownload } from '../export/bentoCanvasExporter.js';
 import { exportRivalryPosterPng } from '../export/rivalryPosterExporter.js';
 import { THEME_ORDER, THEMES } from '../themes/tokens.js';
@@ -6,17 +8,29 @@ import type {
   ChessWrappedStats,
   PreviewRatio,
   RivalryComparisonResult,
+  SeasonYear,
   ThemeId,
 } from '../types/index.js';
 import { sfx } from '../utils/sfx.js';
+import { copyShareLink, isWebShareSupported } from '../utils/share.js';
 import { buildShareableRivalryUrl } from '../utils/urlParams.js';
+import { FitText } from './FitText.js';
+import {
+  CheckIcon,
+  CrownIcon,
+  DownloadIcon,
+  ExternalLinkIcon,
+  LinkIcon,
+  SwordsIcon,
+  ZapIcon,
+} from './Icons.js';
 
 export interface RivalryViewProps {
   p1ChessCom: string;
   p1Lichess: string;
   p2ChessCom: string;
   p2Lichess: string;
-  year: 2025 | 2026;
+  year: SeasonYear;
   themeId: ThemeId;
   comparison: RivalryComparisonResult | null;
   errorMessage: string | null;
@@ -25,7 +39,7 @@ export interface RivalryViewProps {
   onP1LichessChange: (value: string) => void;
   onP2ChessComChange: (value: string) => void;
   onP2LichessChange: (value: string) => void;
-  onYearChange: (year: 2025 | 2026) => void;
+  onYearChange: (year: SeasonYear) => void;
   onSelectTheme: (themeId: ThemeId) => void;
   onSwapPlayers: () => void;
   onSubmit: (e: FormEvent<HTMLFormElement>) => void;
@@ -33,13 +47,17 @@ export interface RivalryViewProps {
   onShowToast?: (message: string, tone?: 'lime' | 'red' | 'amber' | 'info') => void;
 }
 
+function isDemoStats(stats: Pick<ChessWrappedStats, 'isLegend' | 'dataSource'>): boolean {
+  return Boolean(stats.isLegend && stats.dataSource !== 'live');
+}
+
 function formatMidnightRate(stats: ChessWrappedStats): { rate: string; gamesLabel: string } {
   if (stats.midnightGames <= 0 || stats.midnightWinRate === null) {
-    return { rate: 'N/A', gamesLabel: '0 GM' };
+    return { rate: 'N/A', gamesLabel: '0 GAMES' };
   }
   return {
     rate: `${stats.midnightWinRate}% W`,
-    gamesLabel: `${stats.midnightGames.toLocaleString('en-US')} GM`,
+    gamesLabel: `${stats.midnightGames.toLocaleString('en-US')} GAMES`,
   };
 }
 
@@ -49,6 +67,14 @@ function formatTopOpening(stats: ChessWrappedStats): string {
     return 'Unclassified';
   }
   return first.name;
+}
+
+function getRivalryMatchupSizeClass(p1Name: string, p2Name: string): string {
+  const maxLen = Math.max(p1Name.trim().length, p2Name.trim().length);
+  if (maxLen <= 10) return 'text-2xl sm:text-4xl';
+  if (maxLen <= 14) return 'text-xl sm:text-2xl lg:text-3xl';
+  if (maxLen <= 20) return 'text-lg sm:text-xl lg:text-2xl';
+  return 'text-base sm:text-lg lg:text-xl';
 }
 
 export function RivalryView({
@@ -72,18 +98,27 @@ export function RivalryView({
   onLoadDemo,
   onShowToast,
 }: RivalryViewProps) {
-  const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [exportingRatio, setExportingRatio] = useState<PreviewRatio | null>(null);
+  const [copiedLink, setCopiedLink] = useState<boolean>(false);
+  const [isSharing, setIsSharing] = useState<boolean>(false);
   const [inlineStatus, setInlineStatus] = useState<{
     text: string;
     tone: 'lime' | 'red' | 'amber';
   } | null>(null);
   const exportingRef = useRef<boolean>(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unmountedRef = useRef<boolean>(false);
+  const isExporting = exportingRatio !== null;
+  const webShareAvailable = isWebShareSupported();
 
   useEffect(() => {
     unmountedRef.current = false;
     return () => {
       unmountedRef.current = true;
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -95,26 +130,28 @@ export function RivalryView({
     }
   };
 
-  const handleExportPoster = async (ratio: PreviewRatio) => {
-    if (!comparison || exportingRef.current || isExporting) return;
-    exportingRef.current = true;
-    setIsExporting(true);
-
-    try {
-      const shareUrl = buildShareableRivalryUrl({
+  const rivalryShareUrl = comparison
+    ? buildShareableRivalryUrl({
         p1cc: comparison.p1.chessComHandle || p1ChessCom,
         p1li: comparison.p1.lichessHandle || p1Lichess,
         p2cc: comparison.p2.chessComHandle || p2ChessCom,
         p2li: comparison.p2.lichessHandle || p2Lichess,
         y: comparison.year,
         theme: themeId,
-      });
+      })
+    : '';
 
+  const handleExportPoster = async (ratio: PreviewRatio) => {
+    if (!comparison || exportingRef.current || isExporting) return;
+    exportingRef.current = true;
+    setExportingRatio(ratio);
+
+    try {
       const result = await exportRivalryPosterPng({
         comparison,
         themeId,
         ratio,
-        shareUrl,
+        shareUrl: rivalryShareUrl,
       });
 
       triggerPngDownload(result.blob, result.filename);
@@ -134,7 +171,54 @@ export function RivalryView({
     } finally {
       exportingRef.current = false;
       if (!unmountedRef.current) {
-        setIsExporting(false);
+        setExportingRatio(null);
+      }
+    }
+  };
+
+  const handleCopyShareLink = async () => {
+    if (!rivalryShareUrl) return;
+    const ok = await copyShareLink(rivalryShareUrl);
+    if (ok) {
+      sfx.playClockTick();
+      if (!unmountedRef.current) {
+        setCopiedLink(true);
+        if (copyTimerRef.current !== null) {
+          clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = setTimeout(() => {
+          if (!unmountedRef.current) {
+            setCopiedLink(false);
+          }
+        }, 2000);
+      }
+      notify('Rivalry share link copied to clipboard', 'lime');
+    } else {
+      notify('Failed to copy rivalry share link', 'red');
+    }
+  };
+
+  const handleWebShare = async () => {
+    if (!comparison || !rivalryShareUrl || !isWebShareSupported() || isSharing) return;
+    setIsSharing(true);
+    try {
+      await navigator.share({
+        title: `${comparison.p1.displayName} vs ${comparison.p2.displayName} — Chess Rivalry ${comparison.year}`,
+        text: comparison.verdict,
+        url: rivalryShareUrl,
+      });
+      sfx.playWinChime();
+      notify('Shared Rivalry link!', 'lime');
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        return;
+      }
+      const message =
+        err instanceof Error && err.message ? err.message : 'Failed to share Rivalry link';
+      notify(message, 'red');
+    } finally {
+      if (!unmountedRef.current) {
+        setIsSharing(false);
       }
     }
   };
@@ -144,6 +228,10 @@ export function RivalryView({
       comparison.h2h.bySpeed.daily.draws +
       comparison.h2h.bySpeed.daily.p2Wins
     : 0;
+  const isDemoMatchup = Boolean(
+    comparison && (isDemoStats(comparison.p1) || isDemoStats(comparison.p2)),
+  );
+  const supportedYears = getSupportedSeasonYears();
 
   return (
     <section data-testid="rivalry-view" className="space-y-8 animate-slide-in">
@@ -169,9 +257,10 @@ export function RivalryView({
             sfx.playPieceSnap();
             onLoadDemo('hikaru-gotham');
           }}
-          className="px-4 py-2 bg-neutral-900 border-2 border-limeclock text-limeclock hover:bg-limeclock hover:text-pitch font-mono text-xs font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer"
+          className="px-4 py-2 bg-neutral-900 border-2 border-limeclock text-limeclock hover:bg-limeclock hover:text-pitch font-mono text-xs font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer inline-flex items-center gap-1.5"
         >
-          ⚡ Load Epic Rivalry: Hikaru vs GothamChess
+          <ZapIcon className="w-3.5 h-3.5" />
+          <span>Demo: Hikaru vs GothamChess</span>
         </button>
         <button
           type="button"
@@ -180,9 +269,10 @@ export function RivalryView({
             sfx.playPieceSnap();
             onLoadDemo('magnus-hikaru');
           }}
-          className="px-4 py-2 bg-neutral-900 border-2 border-blitzamber text-blitzamber hover:bg-blitzamber hover:text-pitch font-mono text-xs font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer"
+          className="px-4 py-2 bg-neutral-900 border-2 border-blitzamber text-blitzamber hover:bg-blitzamber hover:text-pitch font-mono text-xs font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer inline-flex items-center gap-1.5"
         >
-          👑 Load Titans: Magnus vs Hikaru
+          <CrownIcon className="w-3.5 h-3.5" />
+          <span>Demo: Magnus vs Hikaru</span>
         </button>
       </div>
 
@@ -212,7 +302,11 @@ export function RivalryView({
               onChange={(e) => onP1ChessComChange(e.target.value)}
               placeholder="e.g. Hikaru"
               autoComplete="off"
-              className="w-full px-3 py-2.5 bg-neutral-900 border-2 border-neutral-700 focus:border-limeclock focus:outline-none font-mono text-sm text-ivory placeholder-neutral-500 rounded-sm"
+              spellCheck={false}
+              autoCapitalize="none"
+              autoCorrect="off"
+              maxLength={32}
+              className="w-full px-3 py-2.5 bg-neutral-900 border-2 border-neutral-700 focus:border-limeclock focus:outline-none font-mono text-sm text-ivory placeholder-neutral-400 rounded-sm"
             />
           </div>
           <div>
@@ -230,7 +324,11 @@ export function RivalryView({
               onChange={(e) => onP1LichessChange(e.target.value)}
               placeholder="e.g. GMHikaru"
               autoComplete="off"
-              className="w-full px-3 py-2.5 bg-neutral-900 border-2 border-neutral-700 focus:border-limeclock focus:outline-none font-mono text-sm text-ivory placeholder-neutral-500 rounded-sm"
+              spellCheck={false}
+              autoCapitalize="none"
+              autoCorrect="off"
+              maxLength={32}
+              className="w-full px-3 py-2.5 bg-neutral-900 border-2 border-neutral-700 focus:border-limeclock focus:outline-none font-mono text-sm text-ivory placeholder-neutral-400 rounded-sm"
             />
           </div>
         </div>
@@ -255,7 +353,11 @@ export function RivalryView({
               onChange={(e) => onP2ChessComChange(e.target.value)}
               placeholder="e.g. GothamChess"
               autoComplete="off"
-              className="w-full px-3 py-2.5 bg-neutral-900 border-2 border-neutral-700 focus:border-flagred focus:outline-none font-mono text-sm text-ivory placeholder-neutral-500 rounded-sm"
+              spellCheck={false}
+              autoCapitalize="none"
+              autoCorrect="off"
+              maxLength={32}
+              className="w-full px-3 py-2.5 bg-neutral-900 border-2 border-neutral-700 focus:border-flagred focus:outline-none font-mono text-sm text-ivory placeholder-neutral-400 rounded-sm"
             />
           </div>
           <div>
@@ -273,7 +375,11 @@ export function RivalryView({
               onChange={(e) => onP2LichessChange(e.target.value)}
               placeholder="e.g. DrNykterstein"
               autoComplete="off"
-              className="w-full px-3 py-2.5 bg-neutral-900 border-2 border-neutral-700 focus:border-flagred focus:outline-none font-mono text-sm text-ivory placeholder-neutral-500 rounded-sm"
+              spellCheck={false}
+              autoCapitalize="none"
+              autoCorrect="off"
+              maxLength={32}
+              className="w-full px-3 py-2.5 bg-neutral-900 border-2 border-neutral-700 focus:border-flagred focus:outline-none font-mono text-sm text-ivory placeholder-neutral-400 rounded-sm"
             />
           </div>
         </div>
@@ -300,11 +406,14 @@ export function RivalryView({
               id="riv-select-year"
               data-testid="riv-select-year"
               value={String(year)}
-              onChange={(e) => onYearChange(e.target.value === '2025' ? 2025 : 2026)}
+              onChange={(e) => onYearChange(normalizeSeasonYear(e.target.value))}
               className="px-3 py-2 bg-neutral-900 border-2 border-neutral-700 focus:border-limeclock focus:outline-none font-mono text-sm text-ivory rounded-sm"
             >
-              <option value="2026">2026</option>
-              <option value="2025">2025</option>
+              {supportedYears.map((yr) => (
+                <option key={yr} value={String(yr)}>
+                  {yr}
+                </option>
+              ))}
             </select>
 
             <button
@@ -324,9 +433,10 @@ export function RivalryView({
             type="submit"
             data-testid="riv-submit-btn"
             disabled={isLoading}
-            className="px-6 py-3.5 bg-limeclock text-pitch font-display font-extrabold text-base uppercase tracking-wide rounded-sm brutal-btn cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            className="px-6 py-3.5 bg-limeclock text-pitch font-display font-extrabold text-base uppercase tracking-wide rounded-sm brutal-btn cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center gap-2"
           >
-            RUN RIVALRY SHOWDOWN ⚔
+            <span>RUN RIVALRY SHOWDOWN</span>
+            <SwordsIcon className="w-4 h-4" />
           </button>
         </div>
       </form>
@@ -334,6 +444,22 @@ export function RivalryView({
       {/* Rivalry Results Stage */}
       {comparison && (
         <div data-testid="rivalry-results" className="space-y-6 pt-2">
+          {(comparison.p1.truncated || comparison.p2.truncated) && (
+            <div
+              data-testid="truncation-warning-banner"
+              role="status"
+              className="px-4 py-2.5 bg-blitzamber/15 border-2 border-blitzamber text-blitzamber font-mono text-xs font-bold uppercase tracking-wider rounded-sm text-center"
+            >
+              ARCHIVE CAPPED:{' '}
+              {[comparison.p1, comparison.p2]
+                .filter((p) => p.truncated)
+                .map(
+                  (p) =>
+                    `${p.displayName} (${(p.truncationLimit ?? DEFAULT_MAX_GAMES).toLocaleString('en-US')} most recent games)`,
+                )
+                .join(' • ')}
+            </div>
+          )}
           {/* 1. Direct Head-to-Head Banner + Format Split */}
           <div
             data-testid="rivalry-h2h-banner"
@@ -342,25 +468,36 @@ export function RivalryView({
             <div className="text-center space-y-2">
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <span className="font-mono text-xs font-bold uppercase tracking-widest text-limeclock">
-                  {comparison.h2h.totalGames > 0
-                    ? `DIRECT ${comparison.year} HEAD-TO-HEAD DETECTED`
-                    : `0 DIRECT MATCHES IN ${comparison.year} — VIRTUAL SHOWDOWN`}
+                  {isDemoMatchup
+                    ? 'DEMO SNAPSHOT • ILLUSTRATIVE MATCHUP'
+                    : comparison.h2h.totalGames > 0
+                      ? `DIRECT ${comparison.year} HEAD-TO-HEAD DETECTED`
+                      : `0 DIRECT MATCHES IN ${comparison.year} — VIRTUAL SHOWDOWN`}
                 </span>
                 {!comparison.hasSharedPlatform && (
-                  <span className="px-2 py-0.5 bg-cobalt/25 border border-cobalt text-ivory font-mono text-[10px] font-bold uppercase rounded-sm">
+                  <span className="px-2 py-0.5 bg-cobalt/25 border border-indigo-400 text-ivory font-mono text-[10px] font-bold uppercase rounded-sm">
                     CROSS-PLATFORM MATCHUP
                   </span>
                 )}
               </div>
 
-              <div className="font-display font-extrabold text-2xl sm:text-4xl uppercase flex flex-wrap items-center justify-center gap-4">
-                <span className="text-limeclock">{comparison.p1.displayName}</span>
-                <span className="px-4 py-1 bg-neutral-900 border-2 border-neutral-700 text-ivory text-2xl sm:text-3xl rounded-sm">
+              <div
+                className={`font-display font-extrabold ${getRivalryMatchupSizeClass(
+                  comparison.p1.displayName,
+                  comparison.p2.displayName,
+                )} uppercase flex flex-wrap items-center justify-center gap-3 sm:gap-4`}
+              >
+                <span className="text-limeclock min-w-0 max-w-full [overflow-wrap:anywhere]">
+                  {comparison.p1.displayName}
+                </span>
+                <span className="px-4 py-1 bg-neutral-900 border-2 border-neutral-700 text-ivory text-2xl sm:text-3xl rounded-sm shrink-0">
                   {comparison.h2h.totalGames > 0
                     ? `${comparison.h2h.p1Wins} – ${comparison.h2h.draws} – ${comparison.h2h.p2Wins}`
                     : 'VS'}
                 </span>
-                <span className="text-flagred">{comparison.p2.displayName}</span>
+                <span className="text-flagred min-w-0 max-w-full [overflow-wrap:anywhere]">
+                  {comparison.p2.displayName}
+                </span>
               </div>
             </div>
 
@@ -503,42 +640,52 @@ export function RivalryView({
               </div>
 
               {comparison.mutualOpponents.length > 0 ? (
-                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                  {comparison.mutualOpponents.slice(0, 10).map((m) => {
-                    const isMutualVictim =
-                      m.p1Record.wins > m.p1Record.losses && m.p2Record.wins > m.p2Record.losses;
-                    return (
-                      <div
-                        key={`${m.platform}:${m.oppLower}`}
-                        className="p-2.5 bg-neutral-900 border border-neutral-800 rounded-sm flex flex-wrap items-center justify-between gap-2"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="font-mono text-xs font-bold text-ivory truncate">
-                            @{m.oppName}
-                          </span>
-                          <span className="px-1.5 py-0.5 bg-neutral-800 border border-neutral-700 font-mono text-[9px] uppercase text-neutral-300 rounded-sm">
-                            {m.platform}
-                          </span>
-                          {isMutualVictim && (
-                            <span className="px-1.5 py-0.5 bg-limeclock/15 border border-limeclock text-limeclock font-mono text-[9px] font-bold uppercase rounded-sm">
-                              VICTIM
+                <>
+                  <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                    {comparison.mutualOpponents.slice(0, 10).map((m) => {
+                      const isMutualVictim =
+                        m.p1Record.wins > m.p1Record.losses && m.p2Record.wins > m.p2Record.losses;
+                      return (
+                        <div
+                          key={`${m.platform}:${m.oppLower}`}
+                          className="p-2.5 bg-neutral-900 border border-neutral-800 rounded-sm flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-mono text-xs font-bold text-ivory truncate">
+                              @{m.oppName}
                             </span>
-                          )}
+                            <span className="px-1.5 py-0.5 bg-neutral-800 border border-neutral-700 font-mono text-[9px] uppercase text-neutral-300 rounded-sm">
+                              {m.platform}
+                            </span>
+                            {isMutualVictim && (
+                              <span className="px-1.5 py-0.5 bg-limeclock/15 border border-limeclock text-limeclock font-mono text-[9px] font-bold uppercase rounded-sm">
+                                VICTIM
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-mono text-[11px] flex items-center gap-3">
+                            <span className="text-limeclock">
+                              {comparison.p1.monogram}: {m.p1Record.wins}W-{m.p1Record.draws}D-
+                              {m.p1Record.losses}L
+                            </span>
+                            <span className="text-flagred">
+                              {comparison.p2.monogram}: {m.p2Record.wins}W-{m.p2Record.draws}D-
+                              {m.p2Record.losses}L
+                            </span>
+                          </div>
                         </div>
-                        <div className="font-mono text-[11px] flex items-center gap-3">
-                          <span className="text-limeclock">
-                            {comparison.p1.monogram}: {m.p1Record.wins}W-{m.p1Record.draws}D-
-                            {m.p1Record.losses}L
-                          </span>
-                          <span className="text-flagred">
-                            {comparison.p2.monogram}: {m.p2Record.wins}W-{m.p2Record.draws}D-
-                            {m.p2Record.losses}L
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
+                  {comparison.mutualOpponents.length > 10 && (
+                    <div
+                      data-testid="mutual-opponents-truncated"
+                      className="font-mono text-[10px] text-neutral-400 uppercase"
+                    >
+                      Showing 10 of {comparison.mutualOpponents.length.toLocaleString('en-US')}
+                    </div>
+                  )}
+                </>
               ) : (
                 <div className="p-4 bg-neutral-900 border border-neutral-800 rounded-sm font-mono text-xs text-neutral-400">
                   No common opponents detected on a shared platform in {comparison.year}.
@@ -555,35 +702,43 @@ export function RivalryView({
             {/* Card 1: Volume & Peak ELO */}
             <div
               data-testid="rivalry-card-volume-elo"
-              className="p-5 bg-neutral-950 border-2 border-neutral-800 rounded-sm space-y-3"
+              className="p-5 bg-neutral-950 border-2 border-neutral-800 rounded-sm space-y-3 min-w-0 overflow-hidden"
             >
               <div className="font-mono text-xs font-bold uppercase text-neutral-400">
                 VOLUME &amp; PEAK ELO
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="p-3 bg-neutral-900 border-l-4 border-limeclock">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="cq-tile p-3 bg-neutral-900 border-l-4 border-limeclock overflow-hidden">
                   <div className="font-mono text-[11px] text-limeclock font-bold truncate">
                     {comparison.p1.displayName}
                   </div>
-                  <div className="font-display font-extrabold text-2xl text-ivory mt-1">
+                  <FitText
+                    className="font-display font-extrabold text-2xl text-ivory mt-1"
+                    minFontSizePx={13}
+                    maxFontSizePx={24}
+                  >
                     {comparison.p1.peakRating > 0
                       ? comparison.p1.peakRating.toLocaleString('en-US')
                       : 'UNRATED'}
-                  </div>
-                  <div className="font-mono text-xs text-neutral-400">
+                  </FitText>
+                  <div className="font-mono text-xs text-neutral-400 truncate">
                     {comparison.p1.totalGames.toLocaleString('en-US')} games
                   </div>
                 </div>
-                <div className="p-3 bg-neutral-900 border-l-4 border-flagred">
+                <div className="cq-tile p-3 bg-neutral-900 border-l-4 border-flagred overflow-hidden">
                   <div className="font-mono text-[11px] text-flagred font-bold truncate">
                     {comparison.p2.displayName}
                   </div>
-                  <div className="font-display font-extrabold text-2xl text-ivory mt-1">
+                  <FitText
+                    className="font-display font-extrabold text-2xl text-ivory mt-1"
+                    minFontSizePx={13}
+                    maxFontSizePx={24}
+                  >
                     {comparison.p2.peakRating > 0
                       ? comparison.p2.peakRating.toLocaleString('en-US')
                       : 'UNRATED'}
-                  </div>
-                  <div className="font-mono text-xs text-neutral-400">
+                  </FitText>
+                  <div className="font-mono text-xs text-neutral-400 truncate">
                     {comparison.p2.totalGames.toLocaleString('en-US')} games
                   </div>
                 </div>
@@ -606,34 +761,46 @@ export function RivalryView({
               return (
                 <div
                   data-testid="rivalry-card-midnight-tilt"
-                  className="p-5 bg-neutral-950 border-2 border-neutral-800 rounded-sm space-y-3"
+                  className="p-5 bg-neutral-950 border-2 border-neutral-800 rounded-sm space-y-3 min-w-0 overflow-hidden"
                 >
                   <div className="font-mono text-xs font-bold uppercase text-flagred">
                     WHO TILTS HARDER AFTER MIDNIGHT?
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="p-3 bg-neutral-900 border-l-4 border-limeclock">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="cq-tile p-3 bg-neutral-900 border-l-4 border-limeclock overflow-hidden">
                       <div className="font-mono text-[11px] text-limeclock font-bold truncate">
                         {comparison.p1.displayName}
                       </div>
-                      <div className="font-display font-extrabold text-2xl text-ivory mt-1">
+                      <FitText
+                        className="font-display font-extrabold text-2xl text-ivory mt-1"
+                        minFontSizePx={13}
+                        maxFontSizePx={24}
+                      >
                         {p1Midnight.rate}
-                      </div>
-                      <div className="font-mono text-[11px] text-neutral-400">
-                        {p1Midnight.gamesLabel} • Worst: {comparison.p1.worstTilt.losses}L in{' '}
-                        {comparison.p1.worstTilt.minutes}m
+                      </FitText>
+                      <div className="font-mono text-[11px] text-neutral-400 truncate">
+                        {p1Midnight.gamesLabel} •{' '}
+                        {comparison.p1.worstTilt.losses >= 2
+                          ? `Worst: ${comparison.p1.worstTilt.losses}L in ${comparison.p1.worstTilt.minutes}m`
+                          : 'No spirals'}
                       </div>
                     </div>
-                    <div className="p-3 bg-neutral-900 border-l-4 border-flagred">
+                    <div className="cq-tile p-3 bg-neutral-900 border-l-4 border-flagred overflow-hidden">
                       <div className="font-mono text-[11px] text-flagred font-bold truncate">
                         {comparison.p2.displayName}
                       </div>
-                      <div className="font-display font-extrabold text-2xl text-ivory mt-1">
+                      <FitText
+                        className="font-display font-extrabold text-2xl text-ivory mt-1"
+                        minFontSizePx={13}
+                        maxFontSizePx={24}
+                      >
                         {p2Midnight.rate}
-                      </div>
-                      <div className="font-mono text-[11px] text-neutral-400">
-                        {p2Midnight.gamesLabel} • Worst: {comparison.p2.worstTilt.losses}L in{' '}
-                        {comparison.p2.worstTilt.minutes}m
+                      </FitText>
+                      <div className="font-mono text-[11px] text-neutral-400 truncate">
+                        {p2Midnight.gamesLabel} •{' '}
+                        {comparison.p2.worstTilt.losses >= 2
+                          ? `Worst: ${comparison.p2.worstTilt.losses}L in ${comparison.p2.worstTilt.minutes}m`
+                          : 'No spirals'}
                       </div>
                     </div>
                   </div>
@@ -661,31 +828,39 @@ export function RivalryView({
             {/* Card 3: Who Flags More Opponents? */}
             <div
               data-testid="rivalry-card-flag-kings"
-              className="p-5 bg-neutral-950 border-2 border-neutral-800 rounded-sm space-y-3"
+              className="p-5 bg-neutral-950 border-2 border-neutral-800 rounded-sm space-y-3 min-w-0 overflow-hidden"
             >
               <div className="font-mono text-xs font-bold uppercase text-blitzamber">
                 WHO FLAGS MORE OPPONENTS?
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="p-3 bg-neutral-900 border-l-4 border-limeclock">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="cq-tile p-3 bg-neutral-900 border-l-4 border-limeclock overflow-hidden">
                   <div className="font-mono text-[11px] text-limeclock font-bold truncate">
                     {comparison.p1.displayName}
                   </div>
-                  <div className="font-display font-extrabold text-2xl text-ivory mt-1">
+                  <FitText
+                    className="font-display font-extrabold text-2xl text-ivory mt-1"
+                    minFontSizePx={13}
+                    maxFontSizePx={24}
+                  >
                     {comparison.p1.flagWins.toLocaleString('en-US')} Flags
-                  </div>
-                  <div className="font-mono text-xs text-neutral-400">
+                  </FitText>
+                  <div className="font-mono text-xs text-neutral-400 truncate">
                     {comparison.p1.flagPct}% of wins
                   </div>
                 </div>
-                <div className="p-3 bg-neutral-900 border-l-4 border-flagred">
+                <div className="cq-tile p-3 bg-neutral-900 border-l-4 border-flagred overflow-hidden">
                   <div className="font-mono text-[11px] text-flagred font-bold truncate">
                     {comparison.p2.displayName}
                   </div>
-                  <div className="font-display font-extrabold text-2xl text-ivory mt-1">
+                  <FitText
+                    className="font-display font-extrabold text-2xl text-ivory mt-1"
+                    minFontSizePx={13}
+                    maxFontSizePx={24}
+                  >
                     {comparison.p2.flagWins.toLocaleString('en-US')} Flags
-                  </div>
-                  <div className="font-mono text-xs text-neutral-400">
+                  </FitText>
+                  <div className="font-mono text-xs text-neutral-400 truncate">
                     {comparison.p2.flagPct}% of wins
                   </div>
                 </div>
@@ -707,7 +882,7 @@ export function RivalryView({
               className="p-5 bg-neutral-950 border-2 border-neutral-800 rounded-sm space-y-3"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-xs font-bold uppercase text-cobalt">
+                <span className="font-mono text-xs font-bold uppercase text-indigo-400">
                   OPENING CLASH
                 </span>
                 <span className="font-mono text-[10px] uppercase text-neutral-400">
@@ -725,7 +900,7 @@ export function RivalryView({
                     {formatTopOpening(comparison.p1)}
                   </div>
                 </div>
-                <span className="font-mono text-xs font-bold text-neutral-500 shrink-0">VS</span>
+                <span className="font-mono text-xs font-bold text-neutral-400 shrink-0">VS</span>
                 <div className="min-w-0 flex-1 text-right">
                   <div className="font-mono text-[10px] text-flagred uppercase truncate">
                     {comparison.p2.displayName}&apos;S #1
@@ -743,7 +918,7 @@ export function RivalryView({
               className="md:col-span-2 p-6 bg-limeclock text-pitch border-2 border-ivory shadow-[6px_6px_0px_#F4F1EA] rounded-sm"
             >
               <div className="font-mono text-xs font-bold uppercase tracking-widest mb-1">
-                OFFICIAL RIVALRY VERDICT
+                {isDemoMatchup ? 'DEMO RIVALRY VERDICT (ILLUSTRATIVE)' : 'OFFICIAL RIVALRY VERDICT'}
               </div>
               <p className="font-display font-bold text-lg sm:text-xl leading-snug">
                 {comparison.verdict}
@@ -802,19 +977,63 @@ export function RivalryView({
                   data-testid="rivalry-export-1-1-btn"
                   disabled={isExporting}
                   onClick={() => void handleExportPoster('1:1')}
-                  className="px-4 py-2.5 bg-limeclock text-pitch font-mono text-xs font-bold uppercase tracking-wider rounded-sm brutal-btn cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="px-4 py-2.5 bg-limeclock text-pitch font-mono text-xs font-bold uppercase tracking-wider rounded-sm brutal-btn cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
                 >
-                  {isExporting ? 'Exporting…' : '⬇ Download 1:1 Fight Poster (1080×1080)'}
+                  {exportingRatio === '1:1' ? (
+                    'Exporting…'
+                  ) : (
+                    <>
+                      <DownloadIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span>Download 1:1 Fight Poster (1080×1080)</span>
+                    </>
+                  )}
                 </button>
                 <button
                   type="button"
                   data-testid="rivalry-export-9-16-btn"
                   disabled={isExporting}
                   onClick={() => void handleExportPoster('9:16')}
-                  className="px-4 py-2.5 bg-cobalt text-ivory font-mono text-xs font-bold uppercase tracking-wider rounded-sm brutal-btn cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="px-4 py-2.5 bg-cobalt text-ivory font-mono text-xs font-bold uppercase tracking-wider rounded-sm brutal-btn cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
                 >
-                  {isExporting ? 'Exporting…' : '⬇ Download 9:16 Fight Poster (1080×1920)'}
+                  {exportingRatio === '9:16' ? (
+                    'Exporting…'
+                  ) : (
+                    <>
+                      <DownloadIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span>Download 9:16 Fight Poster (1080×1920)</span>
+                    </>
+                  )}
                 </button>
+                <button
+                  type="button"
+                  data-testid="rivalry-copy-share-link-btn"
+                  onClick={() => void handleCopyShareLink()}
+                  className="px-4 py-2.5 bg-neutral-900 border-2 border-ivory hover:border-limeclock text-ivory font-mono text-xs font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  {copiedLink ? (
+                    <>
+                      <CheckIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span>Link Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <LinkIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span>Copy Share Link</span>
+                    </>
+                  )}
+                </button>
+                {webShareAvailable && (
+                  <button
+                    type="button"
+                    data-testid="rivalry-web-share-btn"
+                    disabled={isSharing}
+                    onClick={() => void handleWebShare()}
+                    className="px-4 py-2.5 bg-blitzamber text-pitch font-mono text-xs font-bold uppercase tracking-wider rounded-sm brutal-btn cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
+                  >
+                    <ExternalLinkIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isSharing ? 'Sharing…' : 'Share Rivalry'}</span>
+                  </button>
+                )}
               </div>
             </div>
 

@@ -1,7 +1,6 @@
 import { fetchChessComGames } from '../data/chessComClient.js';
 import { fetchLichessGames } from '../data/lichessClient.js';
-import { computeWrappedStats } from '../engine/forensics.js';
-import { extractOpponentRecords } from '../engine/rivalry.js';
+import { computeWrappedStatsWithOpponents } from '../engine/forensics.js';
 import {
   ApiClientError,
   type FetchOptions,
@@ -12,7 +11,7 @@ import {
   type WorkerWrappedResult,
 } from '../types/index.js';
 import { isAbortError } from '../utils/retry.js';
-import { getLocalDateParts, resolveTimeZone } from '../utils/timezone.js';
+import { resolveTimeZone } from '../utils/timezone.js';
 
 export type WorkerErrorCode = WorkerErrorMessage['error']['code'];
 
@@ -114,7 +113,7 @@ export async function runForensicsTask(
 
     assertNotAborted(signal);
 
-    const stats = computeWrappedStats({
+    const { stats, opponents } = computeWrappedStatsWithOpponents({
       chessComHandle,
       lichessHandle,
       avatarUrl,
@@ -124,9 +123,6 @@ export async function runForensicsTask(
       truncated,
       truncationLimit,
     });
-
-    const yearGames = games.filter((g) => getLocalDateParts(g.timestamp, resolvedTz).year === year);
-    const opponents = extractOpponentRecords(yearGames);
 
     assertNotAborted(signal);
 
@@ -171,25 +167,80 @@ export async function runForensicsTask(
     const hasBoth = Boolean(cleanCc && cleanLi);
     let ccResult: PlatformFetchResult | null = null;
     let liResult: PlatformFetchResult | null = null;
+    const partialWarnings: string[] = [];
 
-    if (cleanCc) {
+    const formatFailureReason = (reason: unknown): string => {
+      if (reason instanceof Error && reason.message.trim()) {
+        return reason.message.trim();
+      }
+      return String(reason || 'request failed');
+    };
+
+    if (hasBoth) {
+      assertNotAborted(mergedSignal);
+      let ccPct = 0;
+      let liPct = 0;
+      let ccGamesParsed = 0;
+      let liGamesParsed = 0;
+
+      const [ccSettled, liSettled] = await Promise.allSettled([
+        fetchChessComGames(cleanCc, year, fetchOptions, (p) => {
+          ccPct = p.pct;
+          ccGamesParsed = p.gamesParsed;
+          emitProgress({
+            ...p,
+            gamesParsed: ccGamesParsed + liGamesParsed,
+            pct: Math.round(((ccPct + liPct) / 2) * 0.85),
+          });
+        }),
+        fetchLichessGames(cleanLi, year, fetchOptions, (p) => {
+          liPct = p.pct;
+          liGamesParsed = p.gamesParsed;
+          emitProgress({
+            ...p,
+            gamesParsed: ccGamesParsed + liGamesParsed,
+            pct: Math.round(((ccPct + liPct) / 2) * 0.85),
+          });
+        }),
+      ]);
+
+      assertNotAborted(mergedSignal);
+
+      if (ccSettled.status === 'rejected' && liSettled.status === 'rejected') {
+        if (isAbortError(ccSettled.reason)) throw ccSettled.reason;
+        if (isAbortError(liSettled.reason)) throw liSettled.reason;
+        throw ccSettled.reason;
+      }
+
+      if (ccSettled.status === 'fulfilled') {
+        ccResult = ccSettled.value;
+      } else {
+        partialWarnings.push(
+          `Chess.com fetch failed (${formatFailureReason(ccSettled.reason)}); showing Lichess results only.`,
+        );
+      }
+
+      if (liSettled.status === 'fulfilled') {
+        liResult = liSettled.value;
+      } else {
+        partialWarnings.push(
+          `Lichess fetch failed (${formatFailureReason(liSettled.reason)}); showing Chess.com results only.`,
+        );
+      }
+    } else if (cleanCc) {
       assertNotAborted(mergedSignal);
       ccResult = await fetchChessComGames(cleanCc, year, fetchOptions, (p) => {
         emitProgress({
           ...p,
-          pct: hasBoth ? Math.round(p.pct * 0.42) : Math.round(p.pct * 0.85),
+          pct: Math.round(p.pct * 0.85),
         });
       });
-    }
-
-    if (cleanLi) {
+    } else if (cleanLi) {
       assertNotAborted(mergedSignal);
-      const ccCount = ccResult?.games.length ?? 0;
       liResult = await fetchLichessGames(cleanLi, year, fetchOptions, (p) => {
         emitProgress({
           ...p,
-          gamesParsed: ccCount + p.gamesParsed,
-          pct: hasBoth ? 43 + Math.round(p.pct * 0.42) : Math.round(p.pct * 0.85),
+          pct: Math.round(p.pct * 0.85),
         });
       });
     }
@@ -197,10 +248,14 @@ export async function runForensicsTask(
     assertNotAborted(mergedSignal);
 
     const combinedGames = [...(ccResult?.games ?? []), ...(liResult?.games ?? [])];
-    const warnings = [...(ccResult?.warnings ?? []), ...(liResult?.warnings ?? [])];
+    const warnings = [
+      ...(ccResult?.warnings ?? []),
+      ...(liResult?.warnings ?? []),
+      ...partialWarnings,
+    ];
 
     if (combinedGames.length === 0) {
-      throw new WorkerTaskError('NO_GAMES', `No games found for ${year}.`);
+      throw new WorkerTaskError('NO_GAMES', `No ${year} games found in ${resolvedTz}.`);
     }
 
     emitProgress({
@@ -215,21 +270,16 @@ export async function runForensicsTask(
       ? (ccResult?.truncationLimit ?? liResult?.truncationLimit ?? fetchOptions.maxGames)
       : undefined;
 
-    const stats = computeWrappedStats({
-      chessComHandle: ccResult?.profile.displayName || cleanCc || undefined,
-      lichessHandle: liResult?.profile.displayName || cleanLi || undefined,
-      avatarUrl: ccResult?.profile.avatarUrl,
+    const { stats, opponents } = computeWrappedStatsWithOpponents({
+      chessComHandle: ccResult ? ccResult.profile.displayName || cleanCc || undefined : undefined,
+      lichessHandle: liResult ? liResult.profile.displayName || cleanLi || undefined : undefined,
+      avatarUrl: ccResult?.profile.avatarUrl ?? liResult?.profile.avatarUrl,
       year,
       timeZone: resolvedTz,
       games: combinedGames,
       truncated,
       truncationLimit,
     });
-
-    const yearGames = combinedGames.filter(
-      (g) => getLocalDateParts(g.timestamp, resolvedTz).year === year,
-    );
-    const opponents = extractOpponentRecords(yearGames);
 
     assertNotAborted(mergedSignal);
 

@@ -216,7 +216,9 @@ describe('Phase 3 Black-Box Acceptance Suite', () => {
     expect(roastArchetypeName.length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByTestId('unveil-bento-btn'));
-    expect(screen.getByTestId('bento-preview')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('bento-preview', undefined, { timeout: 5000 }),
+    ).toBeInTheDocument();
 
     // 3. Switch themes on Bento Studio
     for (const themeId of ['editorial', 'midnight', 'felt', 'neon'] as const) {
@@ -273,17 +275,23 @@ describe('Phase 3 Black-Box Acceptance Suite', () => {
 
     // 9. Trigger Compare in Rivalry Mode navigation & Corner A pre-fill
     fireEvent.click(screen.getByTestId('compare-rivalry-btn'));
-    expect(screen.getByTestId('rivalry-view')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('rivalry-view', undefined, { timeout: 5000 }),
+    ).toBeInTheDocument();
     expect((screen.getByTestId('riv-p1-chesscom') as HTMLInputElement).value).toBe('Phase3Ace');
 
     // 10. Verify Legend selection keeps ?cc/?li out of URL bar while QR uses Legend handles
     fireEvent.click(screen.getByTestId('nav-home-btn'));
     fireEvent.click(screen.getByTestId('legend-card-hikaru'));
-    fireEvent.click(screen.getByTestId('skip-to-card-btn'));
-    fireEvent.click(screen.getByTestId('bento-ratio-btn-9-16'));
+    fireEvent.click(await screen.findByTestId('skip-to-card-btn', undefined, { timeout: 5000 }));
+    fireEvent.click(
+      await screen.findByTestId('bento-ratio-btn-9-16', undefined, { timeout: 5000 }),
+    );
     expect(window.location.search).not.toContain('cc=');
     expect(window.location.search).not.toContain('li=');
-    expect(screen.getByTestId('bento-story-qr').getAttribute('data-qr-url')).toContain('cc=Hikaru');
+    expect(screen.getByTestId('bento-story-qr').getAttribute('data-qr-url')).toContain(
+      'legend=hikaru',
+    );
 
     // 11. Workspace cleanliness: TODO.md must NOT exist in d:\PROJECTS\chess_wrapped
     expect(workspaceFileExists('TODO.md')).toBe(false);

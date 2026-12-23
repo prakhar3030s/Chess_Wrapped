@@ -9,9 +9,43 @@ function resolveAudioContextConstructor(): typeof AudioContext | undefined {
   return win.AudioContext || win.webkitAudioContext;
 }
 
+const SFX_STORAGE_KEY = 'cw_sfx_enabled';
+
+function readPersistedSfxEnabled(): boolean {
+  try {
+    if (typeof globalThis === 'undefined' || !('localStorage' in globalThis)) {
+      return false;
+    }
+    const storage = globalThis.localStorage;
+    return storage?.getItem(SFX_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function writePersistedSfxEnabled(enabled: boolean): void {
+  try {
+    if (typeof globalThis === 'undefined' || !('localStorage' in globalThis)) {
+      return;
+    }
+    const storage = globalThis.localStorage;
+    if (!storage) return;
+    if (!enabled && storage.getItem(SFX_STORAGE_KEY) === null) {
+      return;
+    }
+    storage.setItem(SFX_STORAGE_KEY, String(enabled));
+  } catch {
+    // Ignore storage unavailability / quota errors
+  }
+}
+
 export class SoundEngine {
-  private enabled = false;
+  private enabled: boolean;
   private ctx: AudioContext | null = null;
+
+  constructor() {
+    this.enabled = readPersistedSfxEnabled();
+  }
 
   public isEnabled(): boolean {
     return this.enabled;
@@ -19,12 +53,12 @@ export class SoundEngine {
 
   public setEnabled(next: boolean): boolean {
     this.enabled = Boolean(next);
+    writePersistedSfxEnabled(this.enabled);
     return this.enabled;
   }
 
   public toggle(): boolean {
-    this.enabled = !this.enabled;
-    return this.enabled;
+    return this.setEnabled(!this.enabled);
   }
 
   private ensureContext(): AudioContext | null {

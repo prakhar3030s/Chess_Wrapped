@@ -1,3 +1,4 @@
+import { CACHE_TTL_MS, DEFAULT_MAX_GAMES } from '../config/constants.js';
 import type {
   CachedUserSummary,
   ChessWrappedStats,
@@ -5,11 +6,11 @@ import type {
   OpponentRecord,
 } from '../types/index.js';
 import { resolveTimeZone } from '../utils/timezone.js';
+import { compactOpponentsForCache, compactStatsForCache } from './cacheCompaction.js';
 
 export const CACHE_PREFIX = 'cw_summary_v1:';
 export const CACHE_VERSION = 1 as const;
-export const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-const DEFAULT_MAX_GAMES = 10_000;
+export { CACHE_TTL_MS };
 
 export interface CacheKeyParams {
   chessComUser?: string;
@@ -45,16 +46,74 @@ function getManagedKeys(storage: Storage): string[] {
   return keys;
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isNonNegFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+function isValidWrappedStats(value: unknown): value is ChessWrappedStats {
+  if (!isPlainObject(value)) return false;
+
+  if (
+    typeof value.year !== 'number' ||
+    !Number.isInteger(value.year) ||
+    !isNonNegFiniteNumber(value.totalGames) ||
+    !isNonNegFiniteNumber(value.wins) ||
+    !isNonNegFiniteNumber(value.draws) ||
+    !isNonNegFiniteNumber(value.losses) ||
+    !isNonNegFiniteNumber(value.peakRating) ||
+    typeof value.displayName !== 'string' ||
+    typeof value.timeZone !== 'string'
+  ) {
+    return false;
+  }
+
+  if (
+    !isPlainObject(value.timeSplit) ||
+    !isNonNegFiniteNumber(value.timeSplit.bullet) ||
+    !isNonNegFiniteNumber(value.timeSplit.blitz) ||
+    !isNonNegFiniteNumber(value.timeSplit.rapid) ||
+    !isNonNegFiniteNumber(value.timeSplit.daily)
+  ) {
+    return false;
+  }
+
+  if (!isPlainObject(value.platformSpeedStats)) {
+    return false;
+  }
+
+  if (
+    !Array.isArray(value.openings) ||
+    !Array.isArray(value.heatmapDays) ||
+    !Array.isArray(value.monthlyCounts)
+  ) {
+    return false;
+  }
+
+  if (
+    !isPlainObject(value.archetype) ||
+    typeof value.archetype.id !== 'string' ||
+    typeof value.archetype.name !== 'string' ||
+    typeof value.archetype.roast !== 'string'
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
 function isValidCachedSummary(value: unknown): value is CachedUserSummary {
-  if (!value || typeof value !== 'object') return false;
+  if (!isPlainObject(value)) return false;
   const candidate = value as Partial<CachedUserSummary>;
   return (
     candidate.version === CACHE_VERSION &&
     typeof candidate.savedAt === 'number' &&
     Number.isFinite(candidate.savedAt) &&
     typeof candidate.cacheKey === 'string' &&
-    Boolean(candidate.stats) &&
-    typeof candidate.stats === 'object' &&
+    isValidWrappedStats(candidate.stats) &&
     Array.isArray(candidate.opponents)
   );
 }
@@ -176,8 +235,8 @@ export function writeCachedSummary(
     version: CACHE_VERSION,
     savedAt: nowMs,
     cacheKey,
-    stats,
-    opponents,
+    stats: compactStatsForCache(stats),
+    opponents: compactOpponentsForCache(opponents),
   };
 
   let serialized: string;

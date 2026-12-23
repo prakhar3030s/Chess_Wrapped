@@ -1,23 +1,44 @@
 # Dependencies
 node_modules/
 
-# Build & TS incremental artifacts
+# Build, deploy & TS incremental artifacts
 dist/
+.vercel/
 *.tsbuildinfo
+coverage/
+.cache/
+tmp/
+.temp/
 
 # Logs & OS files
+*.log
 npm-debug.log*
 yarn-debug.log*
 pnpm-debug.log*
+lerna-debug.log*
 .DS_Store
+._*
+.Spotlight-V100
+.Trashes
 Thumbs.db
+ehthumbs.db
+desktop.ini
 
-# Environment & Editor
+# Environment, secrets & certificates
 .env
-.env.local
+.env.*
+!.env.example
+*.local
+*.pem
+*.key
+*.cert
+
+# Editor files
 .vscode/
 .idea/
-coverage/
+*.swp
+*.swo
+*~
 
 # Local design notes
 theme.md

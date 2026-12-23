@@ -9,6 +9,7 @@ import { RivalryView } from '../src/components/RivalryView.js';
 import { buildCacheKey, readCachedSummary } from '../src/data/cache.js';
 import { SAMPLE_LEGENDS } from '../src/data/sampleLegends.js';
 import { computeRivalryComparison } from '../src/engine/rivalry.js';
+import { exportBentoPng } from '../src/export/bentoCanvasExporter.js';
 import { THEMES } from '../src/themes/tokens.js';
 import type { ChessWrappedStats } from '../src/types/index.js';
 import { sfx } from '../src/utils/sfx.js';
@@ -159,9 +160,7 @@ describe('P4-M3: Legends UI, Navbar Active Mode, Bento->Rivalry Pre-fill, Rivalr
       }),
     );
 
-    expect(screen.getByTestId('legends-source-indicator')).toHaveTextContent(
-      'SAMPLE DATA (< 0.1S)',
-    );
+    expect(screen.getByTestId('legends-source-indicator')).toHaveTextContent('DEMO SNAPSHOT');
 
     for (const legend of SAMPLE_LEGENDS) {
       const cardBtn = screen.getByTestId(`legend-card-${legend.id}`);
@@ -169,7 +168,7 @@ describe('P4-M3: Legends UI, Navbar Active Mode, Bento->Rivalry Pre-fill, Rivalr
       expect(img).not.toBeNull();
       expect(img).toHaveAttribute('src', `/avatars/${legend.id}.svg`);
       expect(screen.getByTestId(`legend-source-badge-${legend.id}`)).toHaveTextContent(
-        'SAMPLE • INSTANT DEMO',
+        'DEMO • ILLUSTRATIVE',
       );
       expect(screen.getByTestId(`legend-bento-${legend.id}`)).toBeInTheDocument();
       expect(screen.getByTestId(`legend-refresh-${legend.id}`)).not.toBeDisabled();
@@ -244,7 +243,7 @@ describe('P4-M3: Legends UI, Navbar Active Mode, Bento->Rivalry Pre-fill, Rivalr
       }
       // Eric Rosen live refresh fails (404 / upstream error)
       if (url.includes('imrosen') || url.includes('EricRosen')) {
-        return jsonResponse({ message: 'Upstream down' }, 503);
+        return jsonResponse({ message: 'Upstream down' }, 500);
       }
       throw new Error(`Unexpected fetch URL: ${url}`);
     });
@@ -254,14 +253,19 @@ describe('P4-M3: Legends UI, Navbar Active Mode, Bento->Rivalry Pre-fill, Rivalr
 
     // 1. Direct Bento Card launch from LandingView synchronously (zero fetch / LoadingOverlay)
     fireEvent.click(screen.getByTestId('legend-bento-hikaru'));
-    expect(screen.getByTestId('bento-preview')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('bento-preview', undefined, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('bento-demo-badge')).toHaveTextContent('DEMO SNAPSHOT');
     expect(screen.queryByTestId('loading-overlay')).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.getByTestId('compare-rivalry-btn')).not.toHaveTextContent('Phase 4');
 
     // 2. Compare in Rivalry Mode pre-fills Corner A from Legend stats
     fireEvent.click(screen.getByTestId('compare-rivalry-btn'));
-    expect(screen.getByTestId('rivalry-view')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('rivalry-view', undefined, { timeout: 5000 }),
+    ).toBeInTheDocument();
     expect((screen.getByTestId('riv-p1-chesscom') as HTMLInputElement).value).toBe('Hikaru');
     expect((screen.getByTestId('riv-p1-lichess') as HTMLInputElement).value).toBe('GMHikaru');
     expect(window.location.search).toContain('mode=rivalry');
@@ -277,7 +281,7 @@ describe('P4-M3: Legends UI, Navbar Active Mode, Bento->Rivalry Pre-fill, Rivalr
       expect(screen.getByTestId('legend-source-badge-gotham')).toHaveTextContent('LIVE • 2026');
     });
     expect(screen.getByTestId('legends-source-indicator')).toHaveTextContent('LIVE: 1/4 REFRESHED');
-    expect(screen.getByTestId('legend-card-gotham')).toHaveTextContent('1 GM');
+    expect(screen.getByTestId('legend-card-gotham')).toHaveTextContent('1 GAMES');
 
     const gothamCacheKey = buildCacheKey({
       chessComUser: 'GothamChess',
@@ -292,8 +296,15 @@ describe('P4-M3: Legends UI, Navbar Active Mode, Bento->Rivalry Pre-fill, Rivalr
       expect(screen.getByTestId('app-toast')).toHaveTextContent('Live refresh failed');
     });
     expect(screen.getByTestId('legend-source-badge-rosen')).toHaveTextContent(
-      'SAMPLE • INSTANT DEMO',
+      'DEMO • ILLUSTRATIVE',
     );
+
+    // 6. Live-refreshed Gotham Bento card must NOT show DEMO SNAPSHOT badge
+    fireEvent.click(screen.getByTestId('legend-bento-gotham'));
+    expect(
+      await screen.findByTestId('bento-preview', undefined, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('bento-demo-badge')).toBeNull();
   });
 
   it('RivalryView Quick Demos, Swap button, cross-platform badge, null midnight & empty openings guards, and 1:1 / 9:16 export concurrency lock', async () => {
@@ -320,7 +331,9 @@ describe('P4-M3: Legends UI, Navbar Active Mode, Bento->Rivalry Pre-fill, Rivalr
 
     render(createElement(App));
     fireEvent.click(screen.getByTestId('nav-rivalry-btn'));
-    expect(screen.getByTestId('rivalry-view')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('rivalry-view', undefined, { timeout: 5000 }),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('rivalry-demo-hikaru-gotham'));
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -328,6 +341,9 @@ describe('P4-M3: Legends UI, Navbar Active Mode, Bento->Rivalry Pre-fill, Rivalr
 
     const results = screen.getByTestId('rivalry-results');
     expect(results).toBeInTheDocument();
+    expect(screen.getByTestId('rivalry-h2h-banner')).toHaveTextContent(
+      'DEMO SNAPSHOT • ILLUSTRATIVE MATCHUP',
+    );
     expect(screen.getByTestId('rivalry-h2h-banner')).toHaveTextContent('18 – 1 – 2');
     expect(screen.getByTestId('rivalry-format-split')).toHaveTextContent('6 – 0 – 0');
     expect(screen.getByTestId('rivalry-format-split')).toHaveTextContent('12 – 1 – 2');
@@ -338,6 +354,9 @@ describe('P4-M3: Legends UI, Navbar Active Mode, Bento->Rivalry Pre-fill, Rivalr
     expect(screen.getByTestId('rivalry-card-midnight-tilt')).toBeInTheDocument();
     expect(screen.getByTestId('rivalry-card-flag-kings')).toBeInTheDocument();
     expect(screen.getByTestId('rivalry-card-opening-clash')).toBeInTheDocument();
+    expect(screen.getByTestId('rivalry-card-verdict')).toHaveTextContent(
+      'DEMO RIVALRY VERDICT (ILLUSTRATIVE)',
+    );
     expect(screen.getByTestId('rivalry-card-verdict')).toHaveTextContent(
       'Hikaru Nakamura vs GothamChess stands at 18–1–2',
     );
@@ -355,13 +374,15 @@ describe('P4-M3: Legends UI, Navbar Active Mode, Bento->Rivalry Pre-fill, Rivalr
     // 2. Test RivalryView directly for cross-platform badge, null midnightWinRate, empty openings, and Fight Poster export concurrency lock
     const p1Cross: ChessWrappedStats = {
       ...structuredClone(SAMPLE_LEGENDS[1].stats),
+      isLegend: false,
+      dataSource: 'live',
       displayName: 'ChessComOnly',
       chessComHandle: 'ChessComOnly',
       lichessHandle: '',
       midnightGames: 0,
       midnightWinRate: null,
       midnightStatus: 'no_midnight_games',
-      midnightStatusLabel: '0 GM',
+      midnightStatusLabel: '0 GAMES',
       worstTilt: {
         losses: 0,
         minutes: 0,
@@ -374,13 +395,15 @@ describe('P4-M3: Legends UI, Navbar Active Mode, Bento->Rivalry Pre-fill, Rivalr
     };
     const p2Cross: ChessWrappedStats = {
       ...structuredClone(SAMPLE_LEGENDS[3].stats),
+      isLegend: false,
+      dataSource: 'live',
       displayName: 'LichessOnly',
       chessComHandle: '',
       lichessHandle: 'LichessOnly',
       midnightGames: 0,
       midnightWinRate: null,
       midnightStatus: 'no_midnight_games',
-      midnightStatusLabel: '0 GM',
+      midnightStatusLabel: '0 GAMES',
       worstTilt: {
         losses: 0,
         minutes: 0,
@@ -445,8 +468,33 @@ describe('P4-M3: Legends UI, Navbar Active Mode, Bento->Rivalry Pre-fill, Rivalr
       '0 DIRECT MATCHES IN 2026 — VIRTUAL SHOWDOWN',
     );
     expect(screen.getByTestId('rivalry-card-midnight-tilt')).toHaveTextContent('N/A');
+    expect(screen.getByTestId('rivalry-card-midnight-tilt')).toHaveTextContent('0 GAMES');
+    expect(screen.getByTestId('rivalry-card-midnight-tilt')).toHaveTextContent('No spirals');
     expect(screen.getByTestId('rivalry-card-midnight-tilt')).not.toHaveTextContent('null%');
     expect(screen.getByTestId('rivalry-card-opening-clash')).toHaveTextContent('Unclassified');
+
+    // Mobile input UX attributes on Rivalry inputs
+    for (const id of ['riv-p1-chesscom', 'riv-p1-lichess', 'riv-p2-chesscom', 'riv-p2-lichess']) {
+      const input = screen.getByTestId(id) as HTMLInputElement;
+      expect(input).toHaveAttribute('autocapitalize', 'none');
+      expect(input).toHaveAttribute('autocorrect', 'off');
+      expect(input).toHaveAttribute('maxlength', '32');
+      expect(input).toHaveAttribute('spellcheck', 'false');
+    }
+
+    // Copy Share Link in Rivalry Mode
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+    const copyBtn = screen.getByTestId('rivalry-copy-share-link-btn');
+    fireEvent.click(copyBtn);
+    await waitFor(() => {
+      expect(copyBtn).toHaveTextContent('Link Copied');
+    });
+    expect(writeTextMock).toHaveBeenCalledWith(expect.stringContaining('mode=rivalry'));
+    expect(onShowToast).toHaveBeenCalledWith('Rivalry share link copied to clipboard', 'lime');
 
     // Theme pills
     expect(screen.getByTestId('rivalry-theme-btn-editorial')).toHaveAttribute(
@@ -456,12 +504,14 @@ describe('P4-M3: Legends UI, Navbar Active Mode, Bento->Rivalry Pre-fill, Rivalr
     fireEvent.click(screen.getByTestId('rivalry-theme-btn-midnight'));
     expect(onSelectTheme).toHaveBeenCalledWith('midnight');
 
-    // Export 1:1 with concurrency lock while fonts.ready is pending
+    // Export 1:1 with concurrency lock while fonts.ready is pending (only clicked button says Exporting…)
     const btn11 = screen.getByTestId('rivalry-export-1-1-btn');
     const btn916 = screen.getByTestId('rivalry-export-9-16-btn');
     fireEvent.click(btn11);
     expect(btn11).toBeDisabled();
     expect(btn916).toBeDisabled();
+    expect(btn11).toHaveTextContent('Exporting…');
+    expect(btn916).not.toHaveTextContent('Exporting…');
     fireEvent.click(btn916); // ignored due to lock
 
     await act(async () => {
@@ -481,6 +531,71 @@ describe('P4-M3: Legends UI, Navbar Active Mode, Bento->Rivalry Pre-fill, Rivalr
     });
     expect(anchorSpy).toHaveBeenCalledTimes(2);
     expect(THEMES.editorial.name).toBe('Editorial Gambit');
+
+    // Shows "Showing 10 of N" when mutualOpponents > 10
+    cleanup();
+    const manyMutuals = Array.from({ length: 12 }, (_, idx) => ({
+      oppName: `Foe${idx + 1}`,
+      oppLower: `foe${idx + 1}`,
+      platform: 'chesscom' as const,
+      p1Record: {
+        oppName: `Foe${idx + 1}`,
+        oppLower: `foe${idx + 1}`,
+        platform: 'chesscom' as const,
+        games: 3,
+        wins: 2,
+        draws: 0,
+        losses: 1,
+        scorePct: 67,
+        bySpeed: {
+          bullet: { w: 0, d: 0, l: 0 },
+          blitz: { w: 2, d: 0, l: 1 },
+          rapid: { w: 0, d: 0, l: 0 },
+          daily: { w: 0, d: 0, l: 0 },
+        },
+        lastTimestamp: 1,
+      },
+      p2Record: {
+        oppName: `Foe${idx + 1}`,
+        oppLower: `foe${idx + 1}`,
+        platform: 'chesscom' as const,
+        games: 3,
+        wins: 2,
+        draws: 0,
+        losses: 1,
+        scorePct: 67,
+        bySpeed: {
+          bullet: { w: 0, d: 0, l: 0 },
+          blitz: { w: 2, d: 0, l: 1 },
+          rapid: { w: 0, d: 0, l: 0 },
+          daily: { w: 0, d: 0, l: 0 },
+        },
+        lastTimestamp: 1,
+      },
+    }));
+    render(
+      createElement(RivalryView, {
+        p1ChessCom: 'ChessComOnly',
+        p1Lichess: '',
+        p2ChessCom: '',
+        p2Lichess: 'LichessOnly',
+        year: 2026,
+        themeId: 'editorial',
+        comparison: { ...crossComparison, mutualOpponents: manyMutuals },
+        errorMessage: null,
+        isLoading: false,
+        onP1ChessComChange: vi.fn(),
+        onP1LichessChange: vi.fn(),
+        onP2ChessComChange: vi.fn(),
+        onP2LichessChange: vi.fn(),
+        onYearChange: vi.fn(),
+        onSelectTheme: vi.fn(),
+        onSwapPlayers: vi.fn(),
+        onSubmit: vi.fn((e) => e.preventDefault()),
+        onLoadDemo: vi.fn(),
+      }),
+    );
+    expect(screen.getByTestId('mutual-opponents-truncated')).toHaveTextContent('Showing 10 of 12');
   });
 
   it('validates Corner A & B, caches P1 immediately when P2 fails so retry skips re-fetching P1, and hydrates ?mode=rivalry under StrictMode', async () => {
@@ -947,5 +1062,67 @@ describe('P4-M3: Legends UI, Navbar Active Mode, Bento->Rivalry Pre-fill, Rivalr
     expect(fetchedUrls.some((u) => u.includes('newopponent'))).toBe(true);
     expect(screen.getByTestId('rivalry-h2h-banner')).toHaveTextContent('NewOpponent');
     expect(screen.getByTestId('rivalry-h2h-banner')).toHaveTextContent('Hikaru Nakamura');
+  });
+
+  it('stamps DEMO SNAPSHOT • ILLUSTRATIVE DATA on 1:1 and 9:16 Bento PNGs for demo legends only', async () => {
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: { ready: Promise.resolve({} as FontFaceSet), forEach: vi.fn() },
+    });
+
+    const drawnTexts: string[] = [];
+    const ctx = {
+      font: '500 16px sans-serif',
+      fillStyle: '#000000',
+      strokeStyle: '#000000',
+      lineWidth: 1,
+      globalAlpha: 1,
+      textAlign: 'left',
+      textBaseline: 'top',
+      measureText: vi.fn((text: string) => ({
+        width: text.length * 8,
+        actualBoundingBoxRight: text.length * 8.5,
+      })),
+      fillRect: vi.fn(),
+      strokeRect: vi.fn(),
+      fillText: vi.fn((text: string) => {
+        drawnTexts.push(text);
+      }),
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx);
+    HTMLCanvasElement.prototype.toBlob = vi.fn((cb: BlobCallback) => {
+      cb(new Blob(['png'], { type: 'image/png' }));
+    });
+
+    const demoStats = structuredClone(SAMPLE_LEGENDS[0].stats);
+    for (const [themeId, ratio] of [
+      ['neon', '1:1'],
+      ['pop-bento', '1:1'],
+      ['neon', '9:16'],
+    ] as const) {
+      drawnTexts.length = 0;
+      await exportBentoPng({
+        stats: demoStats,
+        themeId,
+        ratio,
+        copyMode: 'roast',
+        spotlight: 'flags_upset',
+        shareUrl: 'https://chesswrapped.com/?cc=Hikaru&y=2026',
+      });
+      expect(drawnTexts).toContain('DEMO SNAPSHOT • ILLUSTRATIVE DATA');
+    }
+
+    drawnTexts.length = 0;
+    await exportBentoPng({
+      stats: { ...demoStats, dataSource: 'live' },
+      themeId: 'neon',
+      ratio: '1:1',
+      copyMode: 'roast',
+      spotlight: 'flags_upset',
+      shareUrl: 'https://chesswrapped.com/?cc=Hikaru&y=2026',
+    });
+    expect(drawnTexts).not.toContain('DEMO SNAPSHOT • ILLUSTRATIVE DATA');
   });
 });

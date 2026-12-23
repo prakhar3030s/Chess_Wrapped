@@ -1,3 +1,5 @@
+import { MIDNIGHT_WINDOW_LABEL } from '../config/constants.js';
+import { SITE_DISPLAY_HOST } from '../config/site.js';
 import { THEMES } from '../themes/tokens.js';
 import type {
   ChessWrappedStats,
@@ -9,13 +11,14 @@ import type {
 } from '../types/index.js';
 import { formatHandlesText, getBannerLabelColor } from '../utils/bentoCopy.js';
 import { waitForFontsReady } from '../utils/fonts.js';
-import { generateQrMatrix, getQrThemeColors } from '../utils/qrCode.js';
+import { drawDemoDisclaimerStamp, isDemoStats } from './bentoLayoutCanvas.js';
 import {
   computeItalicSerifSafeBounds,
   fitFontSizeToWidth,
   truncateCanvasText,
   wrapAndClampCanvasLines,
 } from './canvasGeometry.js';
+import { canvasToPngBlob, drawQrCodeOnCanvas } from './canvasShared.js';
 
 function sanitizeSlug(name: string, fallback: string): string {
   const cleaned = name
@@ -36,49 +39,15 @@ export function generateRivalryExportFilename(
   return `chess-rivalry-${slug1}-vs-${slug2}-${year}-${ratio.replace(':', 'x')}.png`;
 }
 
-function dataUrlToPngBlob(dataUrl: string): Blob {
-  const commaIdx = dataUrl.indexOf(',');
-  const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
-  const binary =
-    typeof atob === 'function' ? atob(base64) : Buffer.from(base64, 'base64').toString('binary');
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return new Blob([bytes], { type: 'image/png' });
-}
-
-async function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
-  if (typeof canvas.toBlob === 'function') {
-    const blob = await new Promise<Blob | null>((resolve) => {
-      try {
-        canvas.toBlob((result) => resolve(result), 'image/png');
-      } catch {
-        resolve(null);
-      }
-    });
-    if (blob) {
-      return blob;
-    }
-  }
-
-  if (typeof canvas.toDataURL === 'function') {
-    const dataUrl = canvas.toDataURL('image/png');
-    return dataUrlToPngBlob(dataUrl);
-  }
-
-  throw new Error('Canvas PNG export is unavailable in this environment.');
-}
-
 function formatMidnightRateText(stats: ChessWrappedStats): string {
   if (stats.midnightGames <= 0 || stats.midnightWinRate === null) {
-    return 'N/A (0 GM)';
+    return 'N/A (0 GAMES)';
   }
-  return `${stats.midnightWinRate}% (${stats.midnightGames} GM)`;
+  return `${stats.midnightWinRate}% (${stats.midnightGames.toLocaleString('en-US')} GAMES)`;
 }
 
 function formatPeakEloText(stats: ChessWrappedStats): string {
-  return stats.peakRating > 0 ? stats.peakRating.toLocaleString() : 'UNRATED';
+  return stats.peakRating > 0 ? stats.peakRating.toLocaleString('en-US') : 'UNRATED';
 }
 
 function formatTopOpeningText(stats: ChessWrappedStats): string {
@@ -101,6 +70,7 @@ function drawRivalryCardOnCanvas(
 ): void {
   const { comparison, theme, offsetX, offsetY, cardSize } = params;
   const { p1, p2, h2h, hasSharedPlatform, compatibility } = comparison;
+  const isDemoMatchup = isDemoStats(p1) || isDemoStats(p2);
   const s = cardSize / 1080;
 
   const pad = 36 * s;
@@ -115,6 +85,10 @@ function drawRivalryCardOnCanvas(
   ctx.strokeStyle = theme.outerBorder;
   ctx.lineWidth = Math.max(2, 4 * s);
   ctx.strokeRect(offsetX + 2 * s, offsetY + 2 * s, cardSize - 4 * s, cardSize - 4 * s);
+
+  if (isDemoMatchup) {
+    drawDemoDisclaimerStamp(ctx, theme, offsetX + cardSize / 2, offsetY + 6 * s, s);
+  }
 
   // ================= SLOT 1: CORNER A vs CORNER B HEADER =================
   const monoSize = 56 * s;
@@ -222,8 +196,9 @@ function drawRivalryCardOnCanvas(
 
   ctx.fillStyle = theme.muted;
   ctx.font = `700 ${Math.round(13 * s)}px "JetBrains Mono", monospace`;
-  const h2hEyebrow =
-    h2h.totalGames > 0
+  const h2hEyebrow = isDemoMatchup
+    ? 'DEMO SNAPSHOT • ILLUSTRATIVE MATCHUP'
+    : h2h.totalGames > 0
       ? `DIRECT ${comparison.year} HEAD-TO-HEAD`
       : hasSharedPlatform
         ? `0 DIRECT MATCHES IN ${comparison.year} — VIRTUAL SHOWDOWN`
@@ -237,7 +212,7 @@ function drawRivalryCardOnCanvas(
   ctx.textAlign = 'right';
   const h2hBadge =
     h2h.totalGames > 0
-      ? `${h2h.totalGames.toLocaleString()} GAMES`
+      ? `${h2h.totalGames.toLocaleString('en-US')} GAMES`
       : hasSharedPlatform
         ? 'VIRTUAL'
         : 'CROSS-PLATFORM';
@@ -389,14 +364,14 @@ function drawRivalryCardOnCanvas(
   ctx.font = `800 ${Math.round(20 * s)}px Syne, sans-serif`;
   const p1EloLine = truncateCanvasText(
     (c) => ctx.measureText(c).width,
-    `${p1Short}: ${formatPeakEloText(p1)} (${p1.totalGames.toLocaleString()} GM)`,
+    `${p1Short}: ${formatPeakEloText(p1)} (${p1.totalGames.toLocaleString('en-US')} GAMES)`,
     tileInnerW,
   );
   ctx.fillText(p1EloLine, rx + tilePad, y + 46 * s);
 
   const p2EloLine = truncateCanvasText(
     (c) => ctx.measureText(c).width,
-    `${p2Short}: ${formatPeakEloText(p2)} (${p2.totalGames.toLocaleString()} GM)`,
+    `${p2Short}: ${formatPeakEloText(p2)} (${p2.totalGames.toLocaleString('en-US')} GAMES)`,
     tileInnerW,
   );
   ctx.fillText(p2EloLine, rx + tilePad, y + 80 * s);
@@ -422,7 +397,7 @@ function drawRivalryCardOnCanvas(
 
   ctx.fillStyle = theme.redText;
   ctx.font = `700 ${Math.round(13 * s)}px "JetBrains Mono", monospace`;
-  ctx.fillText('MIDNIGHT TILT (00-04H)', x0 + tilePad, y + 14 * s);
+  ctx.fillText(`MIDNIGHT TILT (${MIDNIGHT_WINDOW_LABEL})`, x0 + tilePad, y + 14 * s);
 
   ctx.font = `800 ${Math.round(19 * s)}px Syne, sans-serif`;
   const p1MidnightLine = truncateCanvasText(
@@ -465,14 +440,14 @@ function drawRivalryCardOnCanvas(
   ctx.font = `800 ${Math.round(19 * s)}px Syne, sans-serif`;
   const p1FlagLine = truncateCanvasText(
     (c) => ctx.measureText(c).width,
-    `${p1Short}: ${p1.flagWins.toLocaleString()} FLAGS (${p1.flagPct}%)`,
+    `${p1Short}: ${p1.flagWins.toLocaleString('en-US')} FLAGS (${p1.flagPct}%)`,
     tileInnerW,
   );
   ctx.fillText(p1FlagLine, rx + tilePad, y + 46 * s);
 
   const p2FlagLine = truncateCanvasText(
     (c) => ctx.measureText(c).width,
-    `${p2Short}: ${p2.flagWins.toLocaleString()} FLAGS (${p2.flagPct}%)`,
+    `${p2Short}: ${p2.flagWins.toLocaleString('en-US')} FLAGS (${p2.flagPct}%)`,
     tileInnerW,
   );
   ctx.fillText(p2FlagLine, rx + tilePad, y + 80 * s);
@@ -546,7 +521,9 @@ function drawRivalryCardOnCanvas(
   ctx.fillStyle = getBannerLabelColor(theme);
   ctx.font = `700 ${Math.round(13 * s)}px "JetBrains Mono", monospace`;
   ctx.textBaseline = 'middle';
-  const verdictHeaderLabel = 'OFFICIAL RIVALRY VERDICT';
+  const verdictHeaderLabel = isDemoMatchup
+    ? 'DEMO RIVALRY VERDICT (ILLUSTRATIVE)'
+    : 'OFFICIAL RIVALRY VERDICT';
   ctx.fillText(verdictHeaderLabel, x0 + boxPad, y + 28 * s);
   const leftReserved = ctx.measureText(verdictHeaderLabel).width + boxPad;
 
@@ -592,7 +569,7 @@ function drawRivalryCardOnCanvas(
   const footerY = offsetY + cardSize - 32 * s;
   ctx.fillStyle = theme.muted;
   ctx.font = `700 ${Math.round(13 * s)}px "JetBrains Mono", monospace`;
-  ctx.fillText(`CHESSWRAPPED.COM // ${comparison.year}`, x0, footerY);
+  ctx.fillText(`${SITE_DISPLAY_HOST} // ${comparison.year}`, x0, footerY);
 
   ctx.textAlign = 'right';
   ctx.fillText('RIVALRY FIGHT POSTER', x0 + w, footerY);
@@ -611,6 +588,10 @@ function drawRivalryStoryFrame916(
 
   ctx.fillStyle = theme.bg;
   ctx.fillRect(0, 0, 1080, 1920);
+
+  if (isDemoStats(comparison.p1) || isDemoStats(comparison.p2)) {
+    drawDemoDisclaimerStamp(ctx, theme, 540, 36, 1);
+  }
 
   // Tall Header (y <= 320)
   ctx.fillStyle = theme.muted;
@@ -641,7 +622,8 @@ function drawRivalryStoryFrame916(
     },
   });
 
-  ctx.fillStyle = theme.id === 'editorial' ? theme.text : theme.bannerText;
+  ctx.fillStyle =
+    theme.bannerText.toLowerCase() === theme.bg.toLowerCase() ? theme.text : theme.bannerText;
   ctx.font = `italic 400 ${Math.round(headerBounds.fontSize)}px "Instrument Serif", serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -679,7 +661,7 @@ function drawRivalryStoryFrame916(
 
   ctx.fillStyle = theme.text;
   ctx.font = '700 28px "JetBrains Mono", monospace';
-  ctx.fillText('CHESSWRAPPED.COM', footerLeftX, 1554);
+  ctx.fillText(SITE_DISPLAY_HOST, footerLeftX, 1554);
 
   ctx.fillStyle = theme.muted;
   ctx.font = '500 18px "JetBrains Mono", monospace';
@@ -693,33 +675,14 @@ function drawRivalryStoryFrame916(
   );
   ctx.fillText(clampedUrl, footerLeftX, 1636);
 
-  const qr = generateQrMatrix(options.shareUrl, 3);
-  const qrColors = getQrThemeColors(theme);
-  const modulePx = Math.max(1, Math.floor(qrSize / qr.totalSize));
-  const qrDrawSize = qr.totalSize * modulePx;
-  const originX = qrX + Math.floor((qrSize - qrDrawSize) / 2);
-  const originY = qrY + Math.floor((qrSize - qrDrawSize) / 2);
-
-  ctx.fillStyle = qrColors.bgColor;
-  ctx.fillRect(qrX, qrY, qrSize, qrSize);
-
-  ctx.fillStyle = qrColors.fgColor;
-  for (let row = 0; row < qr.size; row++) {
-    for (let col = 0; col < qr.size; col++) {
-      if (qr.modules[row][col]) {
-        ctx.fillRect(
-          originX + (col + qr.quietZone) * modulePx,
-          originY + (row + qr.quietZone) * modulePx,
-          modulePx,
-          modulePx,
-        );
-      }
-    }
-  }
-
-  ctx.strokeStyle = theme.outerBorder;
-  ctx.lineWidth = 2;
-  ctx.strokeRect(qrX, qrY, qrSize, qrSize);
+  drawQrCodeOnCanvas(ctx, {
+    url: options.shareUrl,
+    theme,
+    x: qrX,
+    y: qrY,
+    size: qrSize,
+    quietZone: 3,
+  });
 }
 
 export async function exportRivalryPosterPng(

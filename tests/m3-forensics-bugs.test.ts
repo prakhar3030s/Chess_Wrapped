@@ -1,15 +1,25 @@
 import { describe, expect, it, vi } from 'vitest';
+import { buildCacheKey, readCachedSummary, writeCachedSummary } from '../src/data/cache';
 import { classifyArchetype, type ArchetypeInput } from '../src/engine/archetypes';
-import { computeWrappedStats } from '../src/engine/forensics';
+import { applySanPly, createInitialSquares, isKingInCheck } from '../src/engine/chessBoardCore';
+import { computeWrappedStats, computeWrappedStatsWithOpponents } from '../src/engine/forensics';
 import {
   buildCalendarHeatmap,
   buildCalendarHeatmapFromParts,
   isLeapYear,
 } from '../src/engine/heatmap';
-import { extractOpponentRecords, findHeadToHead, findMutualOpponents } from '../src/engine/rivalry';
+import * as rivalryEngine from '../src/engine/rivalry';
+import {
+  computeRivalryComparison,
+  extractOpponentRecords,
+  findHeadToHead,
+  findMutualOpponents,
+} from '../src/engine/rivalry';
 import { aggregateViralCounters, analyzeGameSan, analyzeSanMoves } from '../src/engine/sanAnalyzer';
 import type { GameClockSummary, NormalizedGame } from '../src/types';
+import { SoundEngine } from '../src/utils/sfx';
 import * as timezoneUtils from '../src/utils/timezone';
+import { runWrappedInWorker } from '../src/workers/workerClient';
 
 function makeClock(overrides: Partial<GameClockSummary> = {}): GameClockSummary {
   return {
@@ -972,6 +982,273 @@ describe('M3: Single-pass LocalDateParts optimization', () => {
       );
     } finally {
       spy.mockRestore();
+    }
+  });
+});
+
+describe('P1-M2: Cursed Habit Collision Guard & Anonymous Opponent Exclusion', () => {
+  it('never collides cursedHabit with mostLethal and requires a distinct opening with < 50% winRate', () => {
+    const makeBatch = (opening: string, count: number, wins: number) =>
+      Array.from({ length: count }, (_, idx) =>
+        makeGame({
+          opening,
+          outcome: idx < wins ? 'win' : 'loss',
+        }),
+      );
+
+    // Case 1: Only 1 qualified opening -> mostLethal set, cursedHabit must be null (never identical)
+    const singleOpeningStats = computeWrappedStats({
+      chessComHandle: 'OneTrick',
+      year: 2026,
+      timeZone: 'UTC',
+      games: makeBatch('London System', 10, 3),
+    });
+    expect(singleOpeningStats.mostLethal?.name).toBe('London System');
+    expect(singleOpeningStats.cursedHabit).toBeNull();
+
+    // Case 2: Multiple openings, all >= 50% winRate -> cursedHabit must be null
+    const allWinningStats = computeWrappedStats({
+      chessComHandle: 'AllGood',
+      year: 2026,
+      timeZone: 'UTC',
+      games: [...makeBatch('Sicilian Defense', 10, 8), ...makeBatch('Italian Game', 10, 5)],
+    });
+    expect(allWinningStats.mostLethal?.name).toBe('Sicilian Defense');
+    expect(allWinningStats.cursedHabit).toBeNull();
+
+    // Case 3: Distinct < 50% opening -> mostLethal !== cursedHabit
+    const mixedStats = computeWrappedStats({
+      chessComHandle: 'MixedOpen',
+      year: 2026,
+      timeZone: 'UTC',
+      games: [...makeBatch('Sicilian Defense', 10, 8), ...makeBatch('French Defense', 10, 4)],
+    });
+    expect(mixedStats.mostLethal?.name).toBe('Sicilian Defense');
+    expect(mixedStats.cursedHabit?.name).toBe('French Defense');
+    expect(mixedStats.cursedHabit?.name).not.toBe(mixedStats.mostLethal?.name);
+  });
+
+  it('excludes Anonymous guest games from extractOpponentRecords, nemesis/victim, and computeRivalryComparison', () => {
+    const p1Games = [
+      ...Array.from({ length: 5 }, (_, i) =>
+        makeGame({
+          id: `anon-p1-${i}`,
+          platform: 'lichess',
+          oppName: i % 2 === 0 ? 'Anonymous' : '  anonymous ',
+          outcome: 'loss',
+        }),
+      ),
+      ...Array.from({ length: 3 }, (_, i) =>
+        makeGame({
+          id: `real-p1-${i}`,
+          platform: 'lichess',
+          oppName: 'RealFoe',
+          outcome: 'win',
+        }),
+      ),
+    ];
+
+    const p2Games = Array.from({ length: 4 }, (_, i) =>
+      makeGame({
+        id: `anon-p2-${i}`,
+        platform: 'lichess',
+        oppName: 'Anonymous',
+        outcome: 'win',
+      }),
+    );
+
+    const p1Opponents = extractOpponentRecords(p1Games);
+    const p2Opponents = extractOpponentRecords(p2Games);
+    expect(p1Opponents.some((o) => o.oppLower === 'anonymous')).toBe(false);
+    expect(p1Opponents.map((o) => o.oppLower)).toEqual(['realfoe']);
+    expect(p2Opponents).toEqual([]);
+    expect(findMutualOpponents(p1Opponents, p2Opponents)).toEqual([]);
+
+    const p1Stats = computeWrappedStats({
+      lichessHandle: 'P1Li',
+      year: 2026,
+      timeZone: 'UTC',
+      games: p1Games,
+    });
+    const p2Stats = computeWrappedStats({
+      lichessHandle: 'P2Li',
+      year: 2026,
+      timeZone: 'UTC',
+      games: p2Games,
+    });
+
+    expect(p1Stats.nemesis).toBeNull();
+    expect(p1Stats.favoriteVictim?.oppName).toBe('RealFoe');
+
+    const rivalry = computeRivalryComparison({
+      year: 2026,
+      p1: { stats: p1Stats, opponents: p1Opponents, source: 'live' },
+      p2: { stats: p2Stats, opponents: p2Opponents, source: 'live' },
+    });
+    expect(rivalry.mutualOpponents).toEqual([]);
+    expect(rivalry.mutualVictims).toEqual([]);
+  });
+});
+
+describe('P2-M4: Engine, Cache, SFX, Timezone LRU & Worker Fallback Fixes', () => {
+  it('computes largest-remainder timeSplit summing to 100%, honest sub-1h hoursPlayed, and skips oneMoreGame without explicit start time', () => {
+    const baseTs = Date.UTC(2026, 5, 10, 12, 0, 0);
+    const games: NormalizedGame[] = [
+      makeGame({
+        id: 'ts-1',
+        timeClass: 'bullet',
+        outcome: 'loss',
+        timestamp: baseTs,
+        startTimestamp: baseTs - 60_000,
+      }),
+      // Missing explicit start time (startTimestamp === timestamp fallback) -> must NOT count for oneMoreGame
+      makeGame({
+        id: 'ts-2',
+        timeClass: 'blitz',
+        outcome: 'loss',
+        timestamp: baseTs + 30_000,
+        startTimestamp: baseTs + 30_000,
+      }),
+      makeGame({
+        id: 'ts-3',
+        timeClass: 'rapid',
+        outcome: 'win',
+        timestamp: baseTs + 60_000,
+        startTimestamp: baseTs + 40_000,
+      }),
+    ];
+
+    const extractSpy = vi.spyOn(rivalryEngine, 'extractOpponentRecords');
+    try {
+      const { stats, opponents } = computeWrappedStatsWithOpponents({
+        chessComHandle: 'SplitCheck',
+        year: 2026,
+        timeZone: 'UTC',
+        games,
+      });
+
+      expect(extractSpy).toHaveBeenCalledTimes(1);
+      expect(opponents.length).toBeGreaterThan(0);
+
+      const splitSum =
+        stats.timeSplit.bullet +
+        stats.timeSplit.blitz +
+        stats.timeSplit.rapid +
+        stats.timeSplit.daily;
+      expect(splitSum).toBe(100);
+      expect(stats.timeSplit.daily).toBe(0);
+
+      // (2.2 + 6.5 + 16) / 60 = 0.411h -> 0.4 (not artificially 1!)
+      expect(stats.hoursPlayed).toBe(0.4);
+      // Only ts-2 -> ts-3 has explicit distinct startTime (gap 10s), and ts-2 was a loss
+      expect(stats.oneMoreGameCount).toBe(1);
+    } finally {
+      extractSpy.mockRestore();
+    }
+  });
+
+  it('requires >= 10 midnight games for both players in resolveTiltLoser and handles unrated ties cleanly', () => {
+    const baseTs = Date.UTC(2026, 3, 10, 1, 0, 0);
+    const p1Games = [
+      makeGame({ timestamp: baseTs, outcome: 'loss', myRating: 0, oppRating: 0 }),
+      makeGame({ timestamp: baseTs + 60_000, outcome: 'loss', myRating: 0, oppRating: 0 }),
+    ];
+    const p2Games = Array.from({ length: 12 }, (_, i) =>
+      makeGame({
+        timestamp: baseTs + i * 60_000,
+        outcome: i < 8 ? 'win' : 'loss',
+        myRating: 0,
+        oppRating: 0,
+      }),
+    );
+
+    const p1 = computeWrappedStatsWithOpponents({
+      chessComHandle: 'LowNight',
+      year: 2026,
+      timeZone: 'UTC',
+      games: p1Games,
+    });
+    const p2 = computeWrappedStatsWithOpponents({
+      chessComHandle: 'HighNight',
+      year: 2026,
+      timeZone: 'UTC',
+      games: p2Games,
+    });
+
+    const comparison = computeRivalryComparison({
+      year: 2026,
+      p1: { stats: p1.stats, opponents: p1.opponents, source: 'live' },
+      p2: { stats: p2.stats, opponents: p2.opponents, source: 'live' },
+    });
+
+    expect(comparison.tiltLoser).toBe('tie');
+    expect(comparison.verdict).toContain('Both players unrated');
+    expect(comparison.verdict).not.toContain('Deadlocked at 0 Peak ELO');
+    expect(comparison.verdict).toContain('insufficient midnight sample');
+  });
+
+  it('shares chessBoardCore check/ply logic and rejects malformed shallow cache entries', () => {
+    const squares = createInitialSquares();
+    expect(isKingInCheck(squares, 'white')).toBe(false);
+    expect(applySanPly(squares, 'e4', 'white', -1, -1, { strict: true }).applied).toBe(true);
+
+    localStorage.clear();
+    const key = buildCacheKey({ chessComUser: 'corrupt_check', year: 2026, timeZone: 'UTC' });
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        version: 1,
+        savedAt: Date.now(),
+        cacheKey: key,
+        stats: { totalGames: 'not-a-number' },
+        opponents: [],
+      }),
+    );
+    expect(readCachedSummary(key)).toBeNull();
+
+    const validStats = computeWrappedStats({
+      chessComHandle: 'ValidUser',
+      year: 2026,
+      timeZone: 'UTC',
+      games: [makeGame()],
+    });
+    writeCachedSummary(key, validStats, []);
+    expect(readCachedSummary(key)).not.toBeNull();
+  });
+
+  it('persists sfx toggle in localStorage and falls back cleanly when Worker constructor throws', async () => {
+    localStorage.clear();
+    const engine1 = new SoundEngine();
+    expect(engine1.isEnabled()).toBe(false);
+    expect(engine1.toggle()).toBe(true);
+    expect(localStorage.getItem('cw_sfx_enabled')).toBe('true');
+
+    const engine2 = new SoundEngine();
+    expect(engine2.isEnabled()).toBe(true);
+    engine2.setEnabled(false);
+    expect(localStorage.getItem('cw_sfx_enabled')).toBe('false');
+
+    const origWorker = globalThis.Worker;
+    class ThrowingWorker {
+      constructor() {
+        throw new Error('CSP blocked module worker');
+      }
+    }
+    (globalThis as unknown as { Worker: typeof Worker }).Worker =
+      ThrowingWorker as unknown as typeof Worker;
+
+    try {
+      await expect(
+        runWrappedInWorker({ chessComUser: '', lichessUser: '', year: 2026, timeZone: 'UTC' })
+          .promise,
+      ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    } finally {
+      globalThis.Worker = origWorker;
+    }
+
+    // Exercise timezone LRU eviction across > 260 distinct zones without throwing
+    for (let i = 0; i < 270; i++) {
+      expect(timezoneUtils.resolveTimeZone(`Invalid/Zone_${i}`)).toBeTruthy();
     }
   });
 });

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
+import { DEFAULT_MAX_GAMES } from '../config/constants.js';
 import type { ChessWrappedStats } from '../types/index.js';
 import { sfx } from '../utils/sfx.js';
 import { Slide1Identity } from './slides/Slide1Identity.js';
@@ -18,8 +19,15 @@ export interface StoryFlowProps {
 
 const TOTAL_SLIDES = 7;
 
+function isDemoStats(stats: Pick<ChessWrappedStats, 'isLegend' | 'dataSource'>): boolean {
+  return Boolean(stats.isLegend && stats.dataSource !== 'live');
+}
+
 export function StoryFlow({ stats, currentSlide, onSlideChange, onComplete }: StoryFlowProps) {
   const safeSlide = Math.max(0, Math.min(TOTAL_SLIDES - 1, currentSlide));
+  const isDemo = isDemoStats(stats);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const justSwipedRef = useRef(false);
   const swipeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -78,6 +86,8 @@ export function StoryFlow({ stats, currentSlide, onSlideChange, onComplete }: St
         return;
       }
 
+      const isTabFocused = Boolean(target?.closest('[role="tablist"]'));
+
       if (e.key === ' ') {
         if (target?.closest('button, a, [role="button"]')) {
           return;
@@ -85,9 +95,23 @@ export function StoryFlow({ stats, currentSlide, onSlideChange, onComplete }: St
         e.preventDefault();
         handleNext();
       } else if (e.key === 'ArrowRight') {
+        if (isTabFocused && safeSlide < TOTAL_SLIDES - 1) {
+          tabRefs.current[safeSlide + 1]?.focus();
+        }
         handleNext();
       } else if (e.key === 'ArrowLeft') {
+        if (isTabFocused && safeSlide > 0) {
+          tabRefs.current[safeSlide - 1]?.focus();
+        }
         handlePrev();
+      } else if (e.key === 'Home' && isTabFocused) {
+        e.preventDefault();
+        tabRefs.current[0]?.focus();
+        handleJump(0);
+      } else if (e.key === 'End' && isTabFocused) {
+        e.preventDefault();
+        tabRefs.current[TOTAL_SLIDES - 1]?.focus();
+        handleJump(TOTAL_SLIDES - 1);
       }
     };
 
@@ -95,24 +119,34 @@ export function StoryFlow({ stats, currentSlide, onSlideChange, onComplete }: St
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
+  }, [handleJump, handleNext, handlePrev, safeSlide]);
+
+  useEffect(() => {
+    const stageEl = stageRef.current;
+    if (!stageEl) return;
+
+    const handleStageClick = (e: MouseEvent) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest('button, a, input, select, textarea, [role="button"]')) {
+        return;
+      }
+      if (justSwipedRef.current) {
+        return;
+      }
+
+      const rect = stageEl.getBoundingClientRect();
+      if (rect.width > 0 && (e.clientX - rect.left) / rect.width < 0.3) {
+        handlePrev();
+      } else {
+        handleNext();
+      }
+    };
+
+    stageEl.addEventListener('click', handleStageClick);
+    return () => {
+      stageEl.removeEventListener('click', handleStageClick);
+    };
   }, [handleNext, handlePrev]);
-
-  const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const target = e.target instanceof Element ? e.target : null;
-    if (target?.closest('button, a, input, select, textarea, [role="button"]')) {
-      return;
-    }
-    if (justSwipedRef.current) {
-      return;
-    }
-
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (rect.width > 0 && (e.clientX - rect.left) / rect.width < 0.3) {
-      handlePrev();
-    } else {
-      handleNext();
-    }
-  };
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     const touch = e.changedTouches[0];
@@ -169,21 +203,47 @@ export function StoryFlow({ stats, currentSlide, onSlideChange, onComplete }: St
 
   return (
     <section data-testid="story-flow" className="max-w-2xl mx-auto">
+      {isDemo && (
+        <div
+          data-testid="story-demo-banner"
+          className="mb-3 px-3 py-1.5 bg-blitzamber/15 border border-blitzamber/70 text-blitzamber font-mono text-[11px] font-bold uppercase tracking-wider rounded-sm text-center"
+        >
+          DEMO SNAPSHOT • ILLUSTRATIVE DATA — REFRESH ON HOME FOR LIVE STATS
+        </div>
+      )}
+      {stats.truncated && (
+        <div
+          data-testid="truncation-warning-banner"
+          role="status"
+          className="mb-3 px-3 py-2 bg-blitzamber/15 border-2 border-blitzamber text-blitzamber font-mono text-[11px] font-bold uppercase tracking-wider rounded-sm text-center"
+        >
+          ARCHIVE CAPPED: SUMMARY COMPUTED FROM YOUR{' '}
+          {(stats.truncationLimit ?? DEFAULT_MAX_GAMES).toLocaleString('en-US')} MOST RECENT{' '}
+          {stats.year} GAMES
+        </div>
+      )}
       {/* Top Bar: 7-Segment Progress + Skip Button */}
       <div className="flex items-center justify-between gap-3 mb-4">
         <div className="flex-1 grid grid-cols-7 gap-1.5" role="tablist" aria-label="Story slides">
           {Array.from({ length: TOTAL_SLIDES }, (_, i) => {
+            const isSelected = i === safeSlide;
             const isActiveOrVisited = i <= safeSlide;
             return (
               <button
                 key={i}
+                ref={(el) => {
+                  tabRefs.current[i] = el;
+                }}
+                id={`story-slide-tab-${i}`}
                 type="button"
                 role="tab"
-                aria-selected={i === safeSlide}
+                aria-selected={isSelected}
+                aria-controls={`story-tabpanel-${i}`}
                 aria-label={`Slide ${i + 1}`}
+                tabIndex={isSelected ? 0 : -1}
                 data-testid={`story-progress-${i}`}
                 onClick={() => handleJump(i)}
-                className={`h-2 rounded-sm transition-colors cursor-pointer ${
+                className={`h-2 rounded-sm transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-limeclock ${
                   isActiveOrVisited ? 'bg-limeclock' : 'bg-neutral-800 hover:bg-neutral-700'
                 }`}
               />
@@ -203,14 +263,42 @@ export function StoryFlow({ stats, currentSlide, onSlideChange, onComplete }: St
 
       {/* Tappable & Swipeable Story Stage */}
       <div
+        ref={stageRef}
         data-testid="story-stage"
-        onClick={handleStageClick}
+        role="region"
+        aria-label="Story slide viewer"
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
-        className="relative min-h-[520px] sm:min-h-[560px] bg-neutral-950 border-2 border-ivory shadow-[6px_6px_0px_#C8F92E] rounded-sm p-6 sm:p-8 flex flex-col justify-between overflow-hidden select-none"
+        className="group relative min-h-[520px] sm:min-h-[560px] bg-neutral-950 border-2 border-ivory shadow-[6px_6px_0px_#C8F92E] rounded-sm p-6 sm:p-8 flex flex-col justify-between overflow-hidden"
       >
+        {/* Subtle Tap-Zone Edge Cues */}
+        {safeSlide > 0 && (
+          <div
+            aria-hidden="true"
+            data-testid="story-tap-cue-prev"
+            className="pointer-events-none hidden sm:flex items-center justify-center absolute inset-y-12 left-1.5 w-5 rounded-sm font-mono text-xs text-neutral-400/50 group-hover:text-neutral-300/80 transition-colors"
+          >
+            ‹
+          </div>
+        )}
+        <div
+          aria-hidden="true"
+          data-testid="story-tap-cue-next"
+          className="pointer-events-none hidden sm:flex items-center justify-center absolute inset-y-12 right-1.5 w-5 rounded-sm font-mono text-xs text-neutral-400/50 group-hover:text-neutral-300/80 transition-colors"
+        >
+          ›
+        </div>
+
         {/* Dynamic Slide Content */}
-        <div className="flex-1 flex flex-col justify-center">{renderSlide()}</div>
+        <div
+          role="tabpanel"
+          id={`story-tabpanel-${safeSlide}`}
+          aria-labelledby={`story-slide-tab-${safeSlide}`}
+          tabIndex={0}
+          className="flex-1 flex flex-col justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-limeclock rounded-sm"
+        >
+          {renderSlide()}
+        </div>
 
         {/* Bottom Controls */}
         <div className="pt-6 mt-4 border-t-2 border-neutral-800 flex items-center justify-between gap-3">

@@ -1,23 +1,35 @@
-import { createMemoryCacheStore, createUpstashCacheStore } from '../src/edge/cacheStore.js';
+import {
+  createMemoryCacheStore,
+  createUpstashCacheStore,
+  type EdgeCacheStore,
+} from '../src/edge/cacheStore.js';
 import { handleOgEdgeRequest } from '../src/edge/ogHandler.js';
 
-export const config = {
-  runtime: 'edge',
-};
-
 const fallbackCache = createMemoryCacheStore();
+let cachedUpstash: { key: string; store: EdgeCacheStore } | null = null;
 
-function getCacheStore() {
-  const url = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+function getCacheStore(url?: string, token?: string): EdgeCacheStore {
   if (url && token) {
-    return createUpstashCacheStore(url, token);
+    const key = `${url}\0${token}`;
+    if (!cachedUpstash || cachedUpstash.key !== key) {
+      cachedUpstash = {
+        key,
+        store: createUpstashCacheStore(url, token),
+      };
+    }
+    return cachedUpstash.store;
   }
   return fallbackCache;
 }
 
-// Note: Swap renderOgCardSvg in src/edge/ogHandler.ts for Satori / @vercel/og
-// if PNG rasterization is required for older social crawlers.
-export default async function handler(req: Request): Promise<Response> {
-  return handleOgEdgeRequest(req, { cache: getCacheStore() });
-}
+export default {
+  async fetch(req: Request): Promise<Response> {
+    const upstashUrl = process.env.UPSTASH_REDIS_REST_URL;
+    const upstashToken = process.env.UPSTASH_REDIS_REST_TOKEN;
+    return handleOgEdgeRequest(req, {
+      cache: getCacheStore(upstashUrl, upstashToken),
+      upstashUrl,
+      upstashToken,
+    });
+  },
+};

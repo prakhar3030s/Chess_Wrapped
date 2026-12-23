@@ -29,30 +29,38 @@ const MAX_FORMATTER_CACHE_SIZE = 64;
 const MAX_VALID_TZ_CACHE_SIZE = 256;
 
 function getPartsFormatter(timeZone: string): Intl.DateTimeFormat {
-  let fmt = FORMATTER_CACHE.get(timeZone);
-  if (!fmt) {
-    if (FORMATTER_CACHE.size >= MAX_FORMATTER_CACHE_SIZE) {
-      FORMATTER_CACHE.clear();
-    }
-    fmt = new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      weekday: 'short',
-      hour12: false,
-    });
-    FORMATTER_CACHE.set(timeZone, fmt);
+  const existing = FORMATTER_CACHE.get(timeZone);
+  if (existing) {
+    FORMATTER_CACHE.delete(timeZone);
+    FORMATTER_CACHE.set(timeZone, existing);
+    return existing;
   }
+  if (FORMATTER_CACHE.size >= MAX_FORMATTER_CACHE_SIZE) {
+    const oldestKey = FORMATTER_CACHE.keys().next().value;
+    if (oldestKey !== undefined) {
+      FORMATTER_CACHE.delete(oldestKey);
+    }
+  }
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    weekday: 'short',
+    hour12: false,
+  });
+  FORMATTER_CACHE.set(timeZone, fmt);
   return fmt;
 }
 
 function isValidTimeZone(tz: string): boolean {
   const cached = VALID_TZ_CACHE.get(tz);
   if (cached !== undefined) {
+    VALID_TZ_CACHE.delete(tz);
+    VALID_TZ_CACHE.set(tz, cached);
     return cached;
   }
 
@@ -65,7 +73,10 @@ function isValidTimeZone(tz: string): boolean {
   }
 
   if (VALID_TZ_CACHE.size >= MAX_VALID_TZ_CACHE_SIZE) {
-    VALID_TZ_CACHE.clear();
+    const oldestKey = VALID_TZ_CACHE.keys().next().value;
+    if (oldestKey !== undefined) {
+      VALID_TZ_CACHE.delete(oldestKey);
+    }
   }
   VALID_TZ_CACHE.set(tz, valid);
   return valid;

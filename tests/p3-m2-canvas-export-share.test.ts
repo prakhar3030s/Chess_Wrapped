@@ -7,10 +7,16 @@ import {
   truncateCanvasText,
   wrapAndClampCanvasLines,
 } from '../src/export/canvasGeometry';
+import { dataUrlToPngBlob, loadExportAvatarImage } from '../src/export/canvasShared';
 import { getContrastRatio } from '../src/themes/contrast';
 import { THEMES } from '../src/themes/tokens';
-import type { ChessWrappedStats } from '../src/types';
-import { formatPlatformSplitText } from '../src/utils/bentoCopy';
+import type { ChessWrappedStats, ThemeTokens } from '../src/types';
+import {
+  formatPlatformSplitText,
+  getBannerLabelColor,
+  getBentoCopyConfig,
+} from '../src/utils/bentoCopy';
+import { REQUIRED_FONT_SPECS, waitForFontsReady } from '../src/utils/fonts';
 import { getQrThemeColors } from '../src/utils/qrCode';
 import { copyShareLink, isWebShareSupported, shareWrappedCard } from '../src/utils/share';
 
@@ -42,12 +48,23 @@ interface RecordedFillRect {
   w: number;
   h: number;
   fillStyle: string | CanvasGradient | CanvasPattern;
+  globalAlpha: number;
+}
+
+interface RecordedRoundRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  fillStyle: string | CanvasGradient | CanvasPattern;
+  globalAlpha: number;
 }
 
 function createMockCanvasContext() {
   const fillTexts: RecordedFillText[] = [];
   const measureCalls: RecordedMeasureCall[] = [];
   const fillRects: RecordedFillRect[] = [];
+  const filledRoundRects: RecordedRoundRect[] = [];
   const strokeRects: Array<{ x: number; y: number; w: number; h: number }> = [];
   const drawImages: unknown[] = [];
 
@@ -55,6 +72,8 @@ function createMockCanvasContext() {
   let currentFillStyle: string | CanvasGradient | CanvasPattern = '#000000';
   let currentStrokeStyle: string | CanvasGradient | CanvasPattern = '#000000';
   let currentTextAlign: CanvasTextAlign = 'left';
+  let currentGlobalAlpha = 1;
+  let pendingRoundRect: { x: number; y: number; w: number; h: number } | null = null;
 
   const extractFontPx = (font: string): number => {
     const match = /(\d+(?:\.\d+)?)px/.exec(font);
@@ -87,7 +106,12 @@ function createMockCanvasContext() {
       currentTextAlign = val;
     },
     lineWidth: 1,
-    globalAlpha: 1,
+    get globalAlpha() {
+      return currentGlobalAlpha;
+    },
+    set globalAlpha(val: number) {
+      currentGlobalAlpha = val;
+    },
     textBaseline: 'top' as CanvasTextBaseline,
     measureText: vi.fn((text: string) => {
       measureCalls.push({ text, textAlign: currentTextAlign, font: currentFont });
@@ -106,7 +130,14 @@ function createMockCanvasContext() {
       } as TextMetrics;
     }),
     fillRect: vi.fn((x: number, y: number, w: number, h: number) => {
-      fillRects.push({ x, y, w, h, fillStyle: currentFillStyle });
+      fillRects.push({
+        x,
+        y,
+        w,
+        h,
+        fillStyle: currentFillStyle,
+        globalAlpha: currentGlobalAlpha,
+      });
     }),
     strokeRect: vi.fn((x: number, y: number, w: number, h: number) => {
       strokeRects.push({ x, y, w, h });
@@ -124,6 +155,31 @@ function createMockCanvasContext() {
     drawImage: vi.fn((...args: unknown[]) => {
       drawImages.push(args);
     }),
+    beginPath: vi.fn(() => {
+      pendingRoundRect = null;
+    }),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    closePath: vi.fn(),
+    arc: vi.fn(),
+    roundRect: vi.fn((x: number, y: number, w: number, h: number) => {
+      pendingRoundRect = { x, y, w, h };
+    }),
+    rect: vi.fn(),
+    clip: vi.fn(),
+    fill: vi.fn(() => {
+      if (pendingRoundRect) {
+        filledRoundRects.push({
+          ...pendingRoundRect,
+          fillStyle: currentFillStyle,
+          globalAlpha: currentGlobalAlpha,
+        });
+        pendingRoundRect = null;
+      }
+    }),
+    stroke: vi.fn(),
+    save: vi.fn(),
+    restore: vi.fn(),
   };
 
   return {
@@ -131,6 +187,7 @@ function createMockCanvasContext() {
     fillTexts,
     measureCalls,
     fillRects,
+    filledRoundRects,
     strokeRects,
     drawImages,
   };
@@ -342,12 +399,14 @@ describe('P3-M2: generateExportFilename & exportBentoPng', () => {
     expect(result.fontsReady).toBe(true);
     expect(result.fontsTimedOut).toBe(false);
 
-    // Cross-origin avatarUrl must never be drawn onto Canvas (monogram only)
+    // When image loading is unavailable/offline, falls back cleanly to monogram without drawImage
     expect(mockCanvasCtx.drawImages).toHaveLength(0);
 
     const renderedStrings = mockCanvasCtx.fillTexts.map((t) => t.text);
     expect(renderedStrings).toContain('HK');
     expect(renderedStrings).toContain(formatPlatformSplitText(stats));
+    expect(renderedStrings.some((t) => t.includes('/GAME'))).toBe(true);
+    expect(renderedStrings.some((t) => t.includes('/GM'))).toBe(false);
   });
 
   it('exports 1080x1920 9:16 Story PNG with header <= 320 and dark-on-light QR modules in footer', async () => {
@@ -524,6 +583,366 @@ describe('P3-M2: generateExportFilename & exportBentoPng', () => {
     expect(seg0!.w).toBeGreaterThan(0);
     expect(seg1!.w).toBeCloseTo(seg0!.w, 4);
     expect(seg0!.w + seg1!.w).toBeCloseTo(1008 - 36, 4);
+  });
+});
+
+describe('P2-M2: Canvas Shared Helpers, Fonts.load, DOM-vs-PNG Parity & Avatar Proxying', () => {
+  const originalFonts = Object.getOwnPropertyDescriptor(document, 'fonts');
+  const originalToBlob = HTMLCanvasElement.prototype.toBlob;
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    if (originalFonts) {
+      Object.defineProperty(document, 'fonts', originalFonts);
+    }
+    HTMLCanvasElement.prototype.toBlob = originalToBlob;
+  });
+
+  it('decodes data URLs to PNG Blob purely via atob without Node Buffer', async () => {
+    const regularBlob = dataUrlToPngBlob('data:image/png;base64,iVBORw0KGgo=');
+    expect(regularBlob).toBeInstanceOf(Blob);
+    expect(regularBlob.type).toBe('image/png');
+    expect(regularBlob.size).toBe(8);
+    const regularBytes = await new Promise<Uint8Array>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+      reader.onerror = () => reject(reader.error ?? new Error('FileReader failed'));
+      reader.readAsArrayBuffer(regularBlob);
+    });
+    expect(Array.from(regularBytes)).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+    vi.stubGlobal('Buffer', undefined);
+    vi.stubGlobal(
+      'Blob',
+      class FakeBlob {
+        parts: BlobPart[];
+        type: string;
+        constructor(parts: BlobPart[], options?: BlobPropertyBag) {
+          this.parts = parts;
+          this.type = options?.type ?? '';
+        }
+      },
+    );
+    const noBufferBlob = dataUrlToPngBlob('data:image/png;base64,iVBORw0KGgo=') as unknown as {
+      parts: BlobPart[];
+      type: string;
+    };
+    expect(noBufferBlob.type).toBe('image/png');
+    expect(Array.from(noBufferBlob.parts[0] as Uint8Array)).toEqual([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ]);
+  });
+
+  it('invokes document.fonts.load for required font specs when present and tolerates mocks without .load', async () => {
+    const loadSpy = vi.fn((spec: string) => {
+      if (spec.includes('Instrument Serif')) {
+        return Promise.reject(new Error('font load failed'));
+      }
+      return Promise.resolve([]);
+    });
+
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: {
+        load: loadSpy,
+        ready: Promise.resolve({} as FontFaceSet),
+        forEach: vi.fn(),
+      },
+    });
+
+    const withLoad = await waitForFontsReady(500);
+    expect(withLoad.ready).toBe(true);
+    expect(loadSpy).toHaveBeenCalledTimes(REQUIRED_FONT_SPECS.length);
+    for (const spec of REQUIRED_FONT_SPECS) {
+      expect(loadSpy).toHaveBeenCalledWith(spec);
+    }
+
+    // JSDOM mock without .load continues passing
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: {
+        ready: Promise.resolve({} as FontFaceSet),
+        forEach: vi.fn(),
+      },
+    });
+    const withoutLoad = await waitForFontsReady(500);
+    expect(withoutLoad.ready).toBe(true);
+  });
+
+  it('proxies https:// avatars via /api/avatar, loads /avatars/* directly, and renders clipped avatars in all 5 Bento layouts', async () => {
+    const createdInstances: Array<{
+      crossOrigin: string | null;
+      src: string;
+      naturalWidth: number;
+      naturalHeight: number;
+      onload: (() => void) | null;
+      onerror: (() => void) | null;
+    }> = [];
+
+    let shouldFail = false;
+    let shouldHang = false;
+
+    class MockImage {
+      crossOrigin: string | null = null;
+      private _src = '';
+      naturalWidth = 128;
+      naturalHeight = 128;
+      width = 128;
+      height = 128;
+      complete = false;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+
+      constructor() {
+        createdInstances.push(this);
+      }
+
+      get src() {
+        return this._src;
+      }
+      set src(val: string) {
+        this._src = val;
+        if (shouldHang) return;
+        queueMicrotask(() => {
+          if (shouldFail) {
+            this.onerror?.();
+          } else {
+            this.complete = true;
+            this.onload?.();
+          }
+        });
+      }
+    }
+
+    vi.stubGlobal('Image', MockImage);
+
+    // 1. External https URL routes through /api/avatar proxy
+    const proxiedImg = await loadExportAvatarImage(
+      'https://images.chesscomfiles.com/uploads/user/hikaru.jpg',
+    );
+    expect(proxiedImg).not.toBeNull();
+    expect(createdInstances[0].crossOrigin).toBe('anonymous');
+    expect(createdInstances[0].src).toBe(
+      '/api/avatar?url=https%3A%2F%2Fimages.chesscomfiles.com%2Fuploads%2Fuser%2Fhikaru.jpg',
+    );
+
+    // 2. Local /avatars/ SVG loads directly
+    const localImg = await loadExportAvatarImage('/avatars/hikaru.svg');
+    expect(localImg).not.toBeNull();
+    expect(createdInstances[1].crossOrigin).toBe('anonymous');
+    expect(createdInstances[1].src).toBe('/avatars/hikaru.svg');
+
+    // 3. Rejects unsafe/empty URLs without instantiating Image
+    const countBeforeUnsafe = createdInstances.length;
+    expect(await loadExportAvatarImage('')).toBeNull();
+    expect(await loadExportAvatarImage('javascript:alert(1)')).toBeNull();
+    expect(await loadExportAvatarImage('http://insecure.example/a.png')).toBeNull();
+    expect(createdInstances).toHaveLength(countBeforeUnsafe);
+
+    // 4. Error & timeout safely resolve null
+    shouldFail = true;
+    expect(await loadExportAvatarImage('https://images.chesscomfiles.com/fail.png')).toBeNull();
+    shouldFail = false;
+
+    shouldHang = true;
+    expect(await loadExportAvatarImage('https://images.chesscomfiles.com/slow.png', 10)).toBeNull();
+    shouldHang = false;
+
+    // 5. All 5 Bento layouts call ctx.drawImage when avatar loads, and fall back to monogram on error
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: { ready: Promise.resolve({} as FontFaceSet), forEach: vi.fn() },
+    });
+    HTMLCanvasElement.prototype.toBlob = vi.fn((cb: BlobCallback) => {
+      cb(new Blob(['png'], { type: 'image/png' }));
+    });
+
+    const layoutThemes = [
+      'neon',
+      'pop-bento',
+      'terminal-emerald',
+      'hot-poster',
+      'carbon-glass',
+    ] as const;
+
+    for (const themeId of layoutThemes) {
+      const mockCanvasCtx = createMockCanvasContext();
+      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(mockCanvasCtx.ctx);
+
+      await exportBentoPng({
+        stats: makeStats({
+          avatarUrl: 'https://images.chesscomfiles.com/uploads/user/hikaru.jpg',
+          monogram: 'HN',
+        }),
+        themeId,
+        ratio: '1:1',
+        copyMode: 'roast',
+        spotlight: 'flags_upset',
+        shareUrl: 'https://chesswrapped.com',
+      });
+      expect(mockCanvasCtx.drawImages.length, `${themeId} should draw avatar`).toBeGreaterThan(0);
+    }
+
+    // Fallback to monogram on error
+    shouldFail = true;
+    const fallbackCtx = createMockCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(fallbackCtx.ctx);
+    await exportBentoPng({
+      stats: makeStats({
+        avatarUrl: 'https://images.chesscomfiles.com/uploads/user/hikaru.jpg',
+        monogram: 'HN',
+      }),
+      themeId: 'carbon-glass',
+      ratio: '1:1',
+      copyMode: 'roast',
+      spotlight: 'flags_upset',
+      shareUrl: 'https://chesswrapped.com',
+    });
+    expect(fallbackCtx.drawImages).toHaveLength(0);
+    expect(fallbackCtx.fillTexts.map((t) => t.text)).toContain('HN');
+  });
+
+  it('Pop Bento Clean mode renders winRate and 0 filled pips on 0-day streak (DOM parity)', async () => {
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: { ready: Promise.resolve({} as FontFaceSet), forEach: vi.fn() },
+    });
+    HTMLCanvasElement.prototype.toBlob = vi.fn((cb: BlobCallback) => {
+      cb(new Blob(['png'], { type: 'image/png' }));
+    });
+
+    const mockCanvasCtx = createMockCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(mockCanvasCtx.ctx);
+
+    const stats = makeStats({
+      winRate: 63,
+      heatmapMatrix: new Array(371).fill(0),
+    });
+
+    await exportBentoPng({
+      stats,
+      themeId: 'pop-bento',
+      ratio: '1:1',
+      copyMode: 'clean',
+      spotlight: 'flags_upset',
+      shareUrl: 'https://chesswrapped.com',
+    });
+
+    const rendered = mockCanvasCtx.fillTexts.map((t) => t.text);
+    expect(rendered).toContain('WIN RATE • STREAK');
+    expect(rendered).toContain('63%');
+    expect(rendered).toContain('Best streak: 0 days');
+
+    // All 7 streak pips (h === 30) must have globalAlpha === 0.25 (0 filled pips)
+    const pips = mockCanvasCtx.filledRoundRects.filter((r) => Math.abs(r.h - 30) < 0.01);
+    expect(pips).toHaveLength(7);
+    expect(pips.every((p) => p.globalAlpha === 0.25)).toBe(true);
+  });
+
+  it('Editorial Poster renders copy.archetypeTitle / copy.bannerLabel and shrinks overflowing large headings via fitFontSizeToWidth', async () => {
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: { ready: Promise.resolve({} as FontFaceSet), forEach: vi.fn() },
+    });
+    HTMLCanvasElement.prototype.toBlob = vi.fn((cb: BlobCallback) => {
+      cb(new Blob(['png'], { type: 'image/png' }));
+    });
+
+    const largeStats = makeStats({
+      totalGames: 123456789012345,
+      peakRating: 9876543,
+      hoursPlayed: 54321,
+      archetype: {
+        id: 'bullet_addict',
+        name: 'The Unstoppable Midnight Tactical Blitzer',
+        roast: 'Too many bullet games.',
+      },
+    });
+    const cleanCopy = getBentoCopyConfig(largeStats, 'clean');
+
+    // Editorial Poster: archetypeTitle + bannerLabel + shrunk 76px rule row value
+    const editorialCtx = createMockCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(editorialCtx.ctx);
+    await exportBentoPng({
+      stats: largeStats,
+      themeId: 'hot-poster',
+      ratio: '1:1',
+      copyMode: 'clean',
+      spotlight: 'flags_upset',
+      shareUrl: 'https://chesswrapped.com',
+    });
+    const editorialTexts = editorialCtx.fillTexts.map((t) => t.text);
+    expect(editorialTexts).toContain(cleanCopy.archetypeTitle);
+    expect(editorialTexts).toContain(cleanCopy.bannerLabel);
+    const editorialGamesDraw = editorialCtx.fillTexts.find((t) => t.text === '123,456,789,012,345');
+    expect(editorialGamesDraw).toBeDefined();
+    const editorialPx = Number(/(\d+)px/.exec(editorialGamesDraw!.font)?.[1] ?? 76);
+    expect(editorialPx).toBeLessThan(76);
+
+    // Pop Bento: 72px games heading shrinks cleanly without truncating 123,456,789,012,345
+    const popCtx = createMockCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(popCtx.ctx);
+    await exportBentoPng({
+      stats: largeStats,
+      themeId: 'pop-bento',
+      ratio: '1:1',
+      copyMode: 'roast',
+      spotlight: 'flags_upset',
+      shareUrl: 'https://chesswrapped.com',
+    });
+    const popGamesDraw = popCtx.fillTexts.find((t) => t.text === '123,456,789,012,345');
+    expect(popGamesDraw).toBeDefined();
+    const popPx = Number(/(\d+)px/.exec(popGamesDraw!.font)?.[1] ?? 72);
+    expect(popPx).toBeLessThan(72);
+
+    // Hero Grid: 130px hero games heading shrinks cleanly
+    const heroCtx = createMockCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(heroCtx.ctx);
+    await exportBentoPng({
+      stats: largeStats,
+      themeId: 'terminal-emerald',
+      ratio: '1:1',
+      copyMode: 'roast',
+      spotlight: 'flags_upset',
+      shareUrl: 'https://chesswrapped.com',
+    });
+    const heroGamesDraw = heroCtx.fillTexts.find((t) => t.text === '123,456,789,012,345');
+    expect(heroGamesDraw).toBeDefined();
+    const heroPx = Number(/(\d+)px/.exec(heroGamesDraw!.font)?.[1] ?? 130);
+    expect(heroPx).toBeLessThan(130);
+
+    // Carbon Glass: 34px tile value shrinks cleanly for long archetype title
+    const carbonCtx = createMockCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(carbonCtx.ctx);
+    await exportBentoPng({
+      stats: largeStats,
+      themeId: 'carbon-glass',
+      ratio: '1:1',
+      copyMode: 'roast',
+      spotlight: 'flags_upset',
+      shareUrl: 'https://chesswrapped.com',
+    });
+    const carbonClassDraw = carbonCtx.fillTexts.find(
+      (t) => t.text === 'The Unstoppable Midnight Tactical Blitzer',
+    );
+    expect(carbonClassDraw).toBeDefined();
+    const carbonPx = Number(/(\d+)px/.exec(carbonClassDraw!.font)?.[1] ?? 34);
+    expect(carbonPx).toBeLessThan(34);
+  });
+
+  it('reads ThemeTokens bannerLabelColor and qrBgColor/qrFgColor without theme-id branches', () => {
+    const customTheme: ThemeTokens = {
+      ...THEMES.neon,
+      bannerLabelColor: '#ABCDEF',
+      qrBgColor: '#123456',
+      qrFgColor: '#FEDCBA',
+    };
+    expect(getBannerLabelColor(customTheme)).toBe('#ABCDEF');
+    expect(getQrThemeColors(customTheme)).toEqual({
+      bgColor: '#123456',
+      fgColor: '#FEDCBA',
+    });
   });
 });
 

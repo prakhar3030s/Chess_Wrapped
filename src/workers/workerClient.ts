@@ -46,98 +46,102 @@ function executeInWorkerOrFallback(
   externalSignal?: AbortSignal,
 ): WorkerTaskHandle {
   if (typeof Worker !== 'undefined' && useWorker) {
-    let settled = false;
+    if (externalSignal?.aborted) {
+      return {
+        promise: Promise.reject(new WorkerTaskError('ABORTED', 'Operation aborted')),
+        cancel: () => {},
+      };
+    }
+
     let worker: Worker | null = null;
-    let rejectFn: ((reason?: unknown) => void) | null = null;
-    let abortListener: (() => void) | null = null;
-
-    const cleanup = () => {
-      if (externalSignal && abortListener) {
-        externalSignal.removeEventListener('abort', abortListener);
-        abortListener = null;
-      }
-      if (worker) {
-        worker.onmessage = null;
-        worker.onerror = null;
-        if (typeof worker.terminate === 'function') {
-          worker.terminate();
-        }
-        worker = null;
-      }
-    };
-
-    const cancel = () => {
-      if (settled) return;
-      settled = true;
-      if (worker) {
-        try {
-          const cancelMsg: WorkerRequestMessage = {
-            type: 'CANCEL',
-            requestId: req.requestId,
-          };
-          worker.postMessage(cancelMsg);
-        } catch {
-          // Ignore postMessage failure on shutdown
-        }
-      }
-      cleanup();
-      rejectFn?.(new WorkerTaskError('ABORTED', 'Operation aborted'));
-    };
-
-    const promise = new Promise<WorkerWrappedResult>((resolve, reject) => {
-      rejectFn = reject;
-
-      if (externalSignal?.aborted) {
-        settled = true;
-        reject(new WorkerTaskError('ABORTED', 'Operation aborted'));
-        return;
-      }
-
-      if (externalSignal) {
-        abortListener = () => cancel();
-        externalSignal.addEventListener('abort', abortListener, { once: true });
-      }
-
+    try {
       worker = new Worker(new URL('./forensics.worker.ts', import.meta.url), {
         type: 'module',
       });
+    } catch {
+      worker = null;
+    }
 
-      worker.onmessage = (ev: MessageEvent<WorkerResponseMessage>) => {
-        const msg = ev.data;
-        if (!msg || msg.requestId !== req.requestId || settled) {
-          return;
+    if (worker) {
+      let settled = false;
+      let rejectFn: ((reason?: unknown) => void) | null = null;
+      let abortListener: (() => void) | null = null;
+
+      const cleanup = () => {
+        if (externalSignal && abortListener) {
+          externalSignal.removeEventListener('abort', abortListener);
+          abortListener = null;
         }
-
-        if (msg.type === 'PROGRESS') {
-          onProgress?.(msg.progress);
-          return;
-        }
-
-        if (msg.type === 'RESULT') {
-          settled = true;
-          cleanup();
-          resolve(msg.result);
-          return;
-        }
-
-        if (msg.type === 'ERROR') {
-          settled = true;
-          cleanup();
-          reject(new WorkerTaskError(msg.error.code, msg.error.message));
+        if (worker) {
+          worker.onmessage = null;
+          worker.onerror = null;
+          if (typeof worker.terminate === 'function') {
+            worker.terminate();
+          }
+          worker = null;
         }
       };
 
-      worker.onerror = (ev: ErrorEvent) => {
+      const cancel = () => {
         if (settled) return;
         settled = true;
         cleanup();
-        reject(new WorkerTaskError('UNKNOWN', ev.message || 'Web Worker execution failed'));
+        rejectFn?.(new WorkerTaskError('ABORTED', 'Operation aborted'));
       };
 
-      worker.postMessage(req);
-    });
+      const promise = new Promise<WorkerWrappedResult>((resolve, reject) => {
+        rejectFn = reject;
 
-    return { promise, cancel };
+        if (externalSignal?.aborted) {
+          settled = true;
+          cleanup();
+          reject(new WorkerTaskError('ABORTED', 'Operation aborted'));
+          return;
+        }
+
+        if (externalSignal) {
+          abortListener = () => cancel();
+          externalSignal.addEventListener('abort', abortListener, { once: true });
+        }
+
+        const activeWorker = worker!;
+        activeWorker.onmessage = (ev: MessageEvent<WorkerResponseMessage>) => {
+          const msg = ev.data;
+          if (!msg || msg.requestId !== req.requestId || settled) {
+            return;
+          }
+
+          if (msg.type === 'PROGRESS') {
+            onProgress?.(msg.progress);
+            return;
+          }
+
+          if (msg.type === 'RESULT') {
+            settled = true;
+            cleanup();
+            resolve(msg.result);
+            return;
+          }
+
+          if (msg.type === 'ERROR') {
+            settled = true;
+            cleanup();
+            reject(new WorkerTaskError(msg.error.code, msg.error.message));
+          }
+        };
+
+        activeWorker.onerror = (ev: ErrorEvent) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new WorkerTaskError('UNKNOWN', ev.message || 'Web Worker execution failed'));
+        };
+
+        activeWorker.postMessage(req);
+      });
+
+      return { promise, cancel };
+    }
   }
 
   // Main-thread fallback (Node/Vitest or when useWorker === false)

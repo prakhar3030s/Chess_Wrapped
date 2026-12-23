@@ -4,6 +4,7 @@ export type TimeClassLabel = 'Bullet' | 'Blitz' | 'Rapid' | 'Daily';
 export type PlatformSpeedKey = `${Platform}:${TimeClass}`;
 export type GameOutcome = 'win' | 'draw' | 'loss';
 export type PlayerColor = 'white' | 'black';
+export type SeasonYear = number;
 
 export type ThemeId =
   | 'neon'
@@ -51,6 +52,10 @@ export interface ThemeTokens {
   cobaltText: string;
   bannerBg: string;
   bannerText: string;
+  bannerLabelColor?: string;
+  dividerAlpha?: number;
+  qrBgColor?: string;
+  qrFgColor?: string;
   dnaColors: [string, string, string, string, string];
   heat: [string, string, string, string, string];
 }
@@ -151,6 +156,7 @@ export interface FetchOptions {
   maxGames?: number; // default: 10000
   timeZone?: string; // default: resolved local timezone (used for +/-24h boundary fetches)
   signal?: AbortSignal;
+  fetchFn?: typeof fetch;
 }
 
 export interface PlatformFetchResult {
@@ -315,7 +321,8 @@ export interface FastestCollapseRecord {
 
 export interface ChessWrappedStats {
   isLegend: boolean;
-  year: number;
+  dataSource?: 'live' | 'demo_snapshot';
+  year: SeasonYear;
   timeZone: string;
   displayName: string;
   chessComHandle: string;
@@ -454,7 +461,7 @@ export type WorkerRequestMessage =
       payload: {
         chessComUser?: string;
         lichessUser?: string;
-        year: number;
+        year: SeasonYear;
         timeZone: string;
         options?: FetchOptions;
       };
@@ -466,7 +473,7 @@ export type WorkerRequestMessage =
         chessComHandle?: string;
         lichessHandle?: string;
         avatarUrl?: string;
-        year: number;
+        year: SeasonYear;
         timeZone: string;
         games: NormalizedGame[];
         truncated?: boolean;
@@ -538,7 +545,7 @@ export interface LegendSnapshotEntry {
   id: LegendId;
   tagline: string;
   avatarAsset: string;
-  source: 'live' | 'verified_snapshot';
+  source: 'live' | 'demo_snapshot';
   verifiedAt: string;
   handlesVerified: {
     chessCom: string;
@@ -550,7 +557,7 @@ export interface LegendSnapshotEntry {
 
 export interface LegendsSnapshotFile {
   version: 1;
-  seasonYear: 2026;
+  seasonYear: SeasonYear;
   generatedAt: string;
   legends: LegendSnapshotEntry[];
 }
@@ -583,7 +590,7 @@ export interface CompatibilityScoreResult {
 }
 
 export interface RivalryComparisonResult {
-  year: number;
+  year: SeasonYear;
   p1: ChessWrappedStats;
   p2: ChessWrappedStats;
   h2h: HeadToHeadSummary;

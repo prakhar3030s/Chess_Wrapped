@@ -1,5 +1,6 @@
 import QRCode from 'qrcode';
-import type { ThemeTokens } from '../types';
+import { SITE_URL } from '../config/site.js';
+import type { ThemeTokens } from '../types/index.js';
 
 export interface QrMatrixResult {
   url: string;
@@ -16,7 +17,7 @@ export interface QrThemeColors {
 
 export function generateQrMatrix(url: string, quietZone = 2): QrMatrixResult {
   const trimmed = typeof url === 'string' ? url.trim() : '';
-  const targetUrl = trimmed || 'https://chesswrapped.com';
+  const targetUrl = trimmed || SITE_URL;
   const qz = Number.isFinite(quietZone) ? Math.max(0, Math.floor(quietZone)) : 2;
 
   const qr = QRCode.create(targetUrl, { errorCorrectionLevel: 'M' });
@@ -41,20 +42,8 @@ export function generateQrMatrix(url: string, quietZone = 2): QrMatrixResult {
 }
 
 export function getQrThemeColors(theme: ThemeTokens): QrThemeColors {
-  if (theme.id === 'editorial') {
-    return {
-      bgColor: theme.bg,
-      fgColor: theme.text,
-    };
-  }
-  if (theme.id === 'hot-poster' || theme.id === 'emerald-poster' || theme.id === 'cobalt-lime') {
-    return {
-      bgColor: '#FFFFFF',
-      fgColor: '#0A0A0A',
-    };
-  }
   return {
-    bgColor: theme.text,
-    fgColor: theme.bg,
+    bgColor: theme.qrBgColor ?? theme.text,
+    fgColor: theme.qrFgColor ?? theme.bg,
   };
 }

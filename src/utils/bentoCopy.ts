@@ -6,7 +6,7 @@ import type {
   SpotlightMetricId,
   SpotlightTileData,
   ThemeTokens,
-} from '../types';
+} from '../types/index.js';
 
 export interface SpotlightOption {
   id: SpotlightMetricId;
@@ -32,7 +32,7 @@ export const CLEAN_ARCHETYPE_TITLES: Record<ArchetypeId, string> = {
 };
 
 export function getBannerLabelColor(theme: ThemeTokens): string {
-  return theme.id === 'editorial' ? '#D4CFC4' : theme.muted;
+  return theme.bannerLabelColor ?? theme.muted;
 }
 
 const MONTH_NAMES = [
@@ -130,8 +130,8 @@ export function getBentoCopyConfig(stats: ChessWrappedStats, mode: CopyMode): Be
 
     const storyVerdict =
       stats.peakRating > 0
-        ? `${stats.totalGames.toLocaleString()} games at ${stats.winRate}% win rate • Peak ${stats.peakRating.toLocaleString()} ${stats.peakFormat}.`
-        : `${stats.totalGames.toLocaleString()} games played in ${stats.year} at ${stats.winRate}% win rate.`;
+        ? `${stats.totalGames.toLocaleString('en-US')} games at ${stats.winRate}% win rate • Peak ${stats.peakRating.toLocaleString('en-US')} ${stats.peakFormat}.`
+        : `${stats.totalGames.toLocaleString('en-US')} games played in ${stats.year} at ${stats.winRate}% win rate.`;
 
     return {
       mode: 'clean',
@@ -177,14 +177,14 @@ export function getSpotlightTileData(
         id: 'color_split',
         label: 'W / B WIN %',
         value: `${Math.round(stats.whiteStats.winRate)}/${Math.round(stats.blackStats.winRate)}%`,
-        sublabel: `W ${stats.whiteStats.games.toLocaleString()} • B ${stats.blackStats.games.toLocaleString()}`,
+        sublabel: `W ${stats.whiteStats.games.toLocaleString('en-US')} • B ${stats.blackStats.games.toLocaleString('en-US')}`,
       };
 
     case 'en_passant_clock':
       return {
         id: 'en_passant_clock',
         label: 'EN PASSANT',
-        value: stats.viralCounters.enPassantCount.toLocaleString(),
+        value: stats.viralCounters.enPassantCount.toLocaleString('en-US'),
         sublabel: stats.closestFlagEscape
           ? `ESCAPE ${stats.closestFlagEscape.formattedClock}`
           : `CASTLE ${stats.viralCounters.castling.castledRate}%`,
@@ -195,7 +195,7 @@ export function getSpotlightTileData(
       return {
         id: 'flags_upset',
         label: mode === 'roast' ? 'FLAGS / UPSET' : 'TIME WINS / UPSET',
-        value: stats.flagWins.toLocaleString(),
+        value: stats.flagWins.toLocaleString('en-US'),
         sublabel:
           stats.giantKiller && stats.giantKiller.diff > 0
             ? `BEAT ${stats.giantKiller.oppRating}`
@@ -220,10 +220,10 @@ export function formatHandlesText(stats: ChessWrappedStats): string {
 export function formatPlatformSplitText(stats: ChessWrappedStats): string {
   const parts: string[] = [];
   if (stats.chessComGames > 0) {
-    parts.push(`${stats.chessComGames.toLocaleString()} Chess.com`);
+    parts.push(`${stats.chessComGames.toLocaleString('en-US')} Chess.com`);
   }
   if (stats.lichessGames > 0) {
-    parts.push(`${stats.lichessGames.toLocaleString()} Lichess`);
+    parts.push(`${stats.lichessGames.toLocaleString('en-US')} Lichess`);
   }
   if (parts.length === 0) {
     return '0 Games';
@@ -241,7 +241,7 @@ export function formatCompactMoves(moves: number): string {
 
 export function formatPeakBadgeText(stats: ChessWrappedStats): string {
   return stats.peakRating > 0
-    ? `PEAK ${stats.peakRating.toLocaleString()} ${stats.peakFormat.toUpperCase()}`
+    ? `PEAK ${stats.peakRating.toLocaleString('en-US')} ${stats.peakFormat.toUpperCase()}`
     : 'UNRATED';
 }
 
