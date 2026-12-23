@@ -356,6 +356,17 @@ export function LegalModal({
                   eliminating third-party font tracking.
                 </p>
               </section>
+
+              <section className="space-y-1.5">
+                <h3 className="font-mono text-xs font-bold uppercase tracking-widest text-limeclock">
+                  05 // Privacy-Friendly Analytics
+                </h3>
+                <p>
+                  This site uses <strong className="text-ivory">Vercel Web Analytics</strong> to
+                  measure aggregate traffic and page views. It does not set advertising cookies,
+                  collect personal information, or track users across sites.
+                </p>
+              </section>
             </div>
           ) : (
             <div
